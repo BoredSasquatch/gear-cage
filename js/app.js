@@ -12,6 +12,12 @@ function fmtCur(n,cur){if(n===null||n===undefined||n===""||isNaN(n))return"—";
   try{return new Intl.NumberFormat(undefined,{style:"currency",currency:cur,currencyDisplay:cur==="LKR"?"code":"symbol",minimumFractionDigits:whole?0:2,maximumFractionDigits:whole?0:2}).format(n);}
   catch(e){return cur+" "+n.toFixed(whole?0:2);}}
 function money(n){return fmtCur(n,G.dispCur());}
+/* Summary tiles: the full amount on wide screens, a short form (LKR 53.9M) on phones so big totals fit. */
+function shortCur(n,cur){if(n===null||n===undefined||isNaN(n))return"—";n=Number(n);const a=Math.abs(n);if(a<100000)return fmtCur(n,cur);
+  try{return new Intl.NumberFormat("en-US",{style:"currency",currency:cur,currencyDisplay:cur==="LKR"?"code":"symbol",notation:"compact",maximumFractionDigits:1}).format(n);}
+  catch(e){const u=a>=1e9?["B",1e9]:a>=1e6?["M",1e6]:["K",1e3];return cur+" "+(n/u[1]).toFixed(1).replace(/\.0$/,"")+u[0];}}
+function kpiMoney(n){const cur=G.dispCur(),full=fmtCur(n,cur),short=shortCur(n,cur);
+  return full===short?full:`<span class="v-full">${full}</span><span class="v-short" title="${esc(full)}">${short}</span>`;}
 function moneyIn(v,cur){if(v===null||v===undefined||v==="")return"—";cur=cur==="USD"?"USD":"LKR";const s=fmtCur(v,cur);
   if(cur===G.dispCur())return s;const c=G.toDisp(v,cur);return c?`${s} (≈ ${money(c)})`:`${s} (set an exchange rate to convert)`;}
 function fmtDate(s){if(!s)return"—";const d=G.parseD(s);if(!d||isNaN(d))return"—";return d.toLocaleDateString(undefined,{weekday:undefined,day:"numeric",month:"short",year:d.getFullYear()===new Date().getFullYear()?undefined:"numeric"});}
@@ -27,7 +33,8 @@ const tagHTML=i=>i?`<span class="tag ${i.is_case?"case":""}">${esc(i.tag)}</span
 const photoUrl=(i,thumb)=>St.photoUrl(i,thumb);
 function thumbHTML(i,placeholder){if(!i)return"";
   if(i.photo_path)return `<img class="thumb" src="${esc(photoUrl(i,true))}" alt="" loading="lazy" data-act="photo" data-id="${i.id}">`;
-  return placeholder?`<span class="thumb ph" aria-hidden="true">${IC.cam}</span>`:"";}
+  if(!placeholder)return"";
+  return canWrite()?`<button type="button" class="thumb ph add" data-act="photo-add" data-id="${i.id}" aria-label="Add a photo of ${esc(i.name)}" title="Add photo">${IC.cam}</button>`:`<span class="thumb ph" aria-hidden="true">${IC.cam}</span>`;}
 const isOverdue=j=>(j.status==="out"||j.status==="wrapped")&&j.due_on&&G.diffDays(j.due_on,G.today())>0;
 const canWrite=()=>S.me&&(S.me.role==="admin"||S.me.role==="crew");
 const isAdmin=()=>S.me&&S.me.role==="admin";
@@ -151,8 +158,8 @@ function vHome(){
   <div class="kpis">
     <div class="kpi"><span class="eyebrow">Out now</span><span class="v">${out.length}</span><span class="s">${money(G.sum(out,G.repl))} of gear</span></div>
     <div class="kpi ${lost.length?"alert":""}"><span class="eyebrow">Missing</span><span class="v">${lost.length}</span><span class="s">${money(G.sum(lost,G.repl))} to replace</span></div>
-    <div class="kpi hero"><span class="eyebrow">Cost to replace</span><span class="v">${money(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">Everything in the cage</span></div>
-    <div class="kpi"><span class="eyebrow">Invested</span><span class="v">${money(G.sum(live,G.buy))}</span><span class="s">${live.length} items</span></div></div>
+    <div class="kpi hero"><span class="eyebrow">Cost to replace</span><span class="v">${kpiMoney(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">Everything in the cage</span></div>
+    <div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">${live.length} items</span></div></div>
   <div class="panel"><div class="ptitle"><h2>Needs attention</h2></div>
     ${[...overdue.map(j=>`<div class="row click" data-act="open-job" data-id="${j.id}">${chip("Overdue","bad")}<div class="grow">${esc(j.name)} <span class="small muted">due ${fmtDate(j.due_on)}</span></div></div>`),
       ...clashes.map(x=>`<div class="row click" data-act="open-job" data-id="${x.j.id}">${chip("Clash","warn")}<div class="grow">${esc(x.j.name)} <span class="small muted">${x.n} item${x.n>1?"s":""} not available</span></div></div>`),
@@ -183,10 +190,12 @@ function vJob(){
   if(mode==="pull")body=pullView(j);else if(mode==="wrap")body=wrapView(j);else if(mode==="studio")body=studioView(j);else body=doneView(j);
   return `<div class="head"><div class="sp"><span class="eyebrow"><a href="#jobs" style="color:inherit">Jobs</a> · ${fmtDate(j.starts_on)}${j.due_on&&j.due_on!==j.starts_on?" to "+fmtDate(j.due_on):""}</span>
     <h1>${esc(j.name)}</h1><div class="small muted">Responsible: <b style="color:var(--ink)">${esc(who||"nobody set")}</b>${j.notes?" · "+esc(j.notes):""}</div></div>
-    ${jobChip(j)}<button class="btn small" data-write data-act="edit-job" data-id="${j.id}">Edit</button></div>
+    ${jobChip(j)}<button class="btn small" data-write data-act="edit-job" data-id="${j.id}">Edit</button>
+    <button class="btn small" data-write data-act="pull-again" data-id="${j.id}" title="Start a new job with this gear">Pull again</button>
+    <button class="btn small" data-write data-act="job-to-kit" data-id="${j.id}" title="Save this gear as a reusable kit">Save as kit</button></div>
   <div class="stepper">${steps.map((s,i)=>`<span class="${i<idx?"done":i===idx?"on":""}">${s[1]}</span>`).join("")}</div>${body}`;}
 function scanBarHTML(id,ph){const q=val(id);let sg="";
-  if(q&&!G.findCode(q)){const r=[...[...S.kits.values()].filter(k=>(k.name+" "+k.tag).toLowerCase().includes(q.toLowerCase())).slice(0,3).map(k=>`<button type="button" data-act="pick-code" data-code="${esc(k.tag)}" data-for="${id}">${chip("Kit","acc")}<b>${esc(k.name)}</b></button>`),
+  if(q&&!G.findCode(q)){const r=[...[...S.kits.values()].filter(k=>G.matches([k.name,k.tag],q)).slice(0,3).map(k=>`<button type="button" data-act="pick-code" data-code="${esc(k.tag)}" data-for="${id}">${chip("Kit","acc")}<b>${esc(k.name)}</b></button>`),
     ...G.searchItems(q,8).map(i=>`<button type="button" data-act="pick-code" data-code="${esc(i.tag)}" data-for="${id}">${tagHTML(i)}<span>${esc(i.name)}</span></button>`)];
     if(r.length)sg=`<div class="sugg">${r.join("")}</div>`;}
   return `<form class="scanbar" data-form="scan" data-for="${id}" autocomplete="off"><input class="input" id="${id}" data-keep placeholder="${esc(ph)}" value="${esc(q)}" aria-label="${esc(ph)}" enterkeyhint="go">
@@ -288,14 +297,14 @@ function doneView(j){const ls=G.linesOf(j.id).filter(l=>l.state!=="left");const 
 
 /* ---------- gear ---------- */
 function vGear(){
-  const q=val("gear-q");const toks=q.toLowerCase().split(/\s+/).filter(Boolean);
+  const q=val("gear-q");
   let rows=G.items().filter(i=>(!UI.gearCat||(UI.gearCat==="__cases"?i.is_case:i.category===UI.gearCat))&&(!UI.gearStatus||(UI.gearStatus==="__nophoto"?!i.photo_path:i.status===UI.gearStatus))&&
-    (!toks.length||toks.every(t=>[i.tag,i.name,i.brand,i.model,i.serial,i.room,i.shelf].join(" ").toLowerCase().includes(t)))).sort(G.byTag);
+    G.matches([i.tag,i.name,i.brand,i.model,i.serial,i.room,i.shelf,i.category],q)).sort(G.byTag);
   const live=G.items().filter(i=>i.status!=="retired");
   return `<div class="head"><div class="sp"><span class="eyebrow">Gear · ${live.length} items</span><h1>Everything in the cage</h1></div>
     <button class="btn" data-act="export">Export</button><button class="btn" data-write data-act="import">Import</button><button class="btn primary" data-write data-act="add-item">Add gear</button></div>
-  <div class="kpis"><div class="kpi"><span class="eyebrow">Invested</span><span class="v">${money(G.sum(live,G.buy))}</span><span class="s">What you paid</span></div>
-    <div class="kpi hero"><span class="eyebrow">Replacement value</span><span class="v">${money(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">To rebuy today</span></div>
+  <div class="kpis"><div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">What you paid</span></div>
+    <div class="kpi hero"><span class="eyebrow">Replacement value</span><span class="v">${kpiMoney(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">To rebuy today</span></div>
     <div class="kpi"><span class="eyebrow">Showing</span><span class="v">${rows.length}</span><span class="s">${money(G.sum(rows,G.repl))}</span></div></div>
   <div class="toolbar"><input class="input" id="gear-q" data-keep placeholder="Search tag, name, serial, shelf" value="${esc(q)}" aria-label="Search gear">
     <select class="input" data-ui="gearCat" aria-label="Category" style="flex:0 1 170px"><option value="">All categories</option><option value="__cases" ${UI.gearCat==="__cases"?"selected":""}>Cases only</option>${G.CATS.map(c=>`<option ${UI.gearCat===c[0]?"selected":""}>${c[0]}</option>`).join("")}</select>
@@ -316,8 +325,8 @@ function vItem(){
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${tagHTML(i)}${statusChip(i.status)}${i.critical?`<span class="crit">Critical</span>`:""}${i.example?chip("Example"):""}</div></div>
     <button class="btn" data-act="print-one" data-id="${i.id}">Print label</button><button class="btn primary" data-write data-act="edit-item" data-id="${i.id}">Edit</button></div>
   <div class="stack">
-  <div class="photo-row"><div class="photo-big">${i.photo_path?`<img src="${esc(photoUrl(i,false))}" alt="Photo of ${esc(i.name)}" data-act="photo" data-id="${i.id}">`:`<div class="photo-empty">${IC.cam}<span>No photo yet</span></div>`}
-      <div class="photo-acts" data-write><button class="btn small" data-act="photo-add" data-id="${i.id}">${i.photo_path?"Replace photo":"Add photo"}</button>${i.photo_path?`<button class="btn small danger" data-act="photo-rm" data-id="${i.id}" data-confirm="Remove photo?">Remove</button>`:""}</div></div>
+  <div class="photo-row"><div class="photo-big">${i.photo_path?`<img src="${esc(photoUrl(i,false))}" alt="Photo of ${esc(i.name)}" data-act="photo" data-id="${i.id}">`:(canWrite()?`<button type="button" class="photo-empty add" data-act="photo-add" data-id="${i.id}">${IC.cam}<span><b>Tap to add a photo</b></span><span class="small">Take one or choose from your library</span></button>`:`<div class="photo-empty">${IC.cam}<span>No photo yet</span></div>`)}
+      <div class="photo-acts" data-write>${i.photo_path?`<button class="btn small" data-act="photo-add" data-id="${i.id}">Replace photo</button>`:""}${i.photo_path?`<button class="btn small danger" data-act="photo-rm" data-id="${i.id}" data-confirm="Remove photo?">Remove</button>`:""}</div></div>
     <div class="photo-qr"><div class="qr">${window.qrcode?window.GCLabels.qrSVG("GC:"+i.tag):""}</div><span class="tag ${i.is_case?"case":""}">${esc(i.tag)}</span><span class="small muted">Scan to find this item</span></div></div>
   <div class="where">${chip("Where",w.kind)}<b>${esc(w.text)}</b></div>
   ${i.is_case?`<div class="grid2"><div class="panel"><div class="ptitle"><h2>Lives in this case</h2><span class="small muted">Fixed contents</span></div>${list(G.caseContents(i.id))||`<div class="empty">No fixed contents. Set an item's home case to this case to add it.</div>`}</div>
@@ -344,20 +353,20 @@ function vKits(){const kits=[...S.kits.values()].sort((a,b)=>a.name.localeCompar
       ${k.description?`<div class="small muted">${esc(k.description)}</div>`:""}
       <div style="display:flex;gap:6px;flex-wrap:wrap">${bad.length?chip(bad.length+" unavailable","warn"):chip("Ready","ok")}${chip(its.length+" items"+(inCases?` + ${inCases} in cases`:""))}</div>
       <div class="small">Replacement value <b class="num">${money(G.sum(its,G.repl)+G.sum(its.filter(i=>i.is_case),c=>G.sum(G.caseContents(c.id),G.repl)))}</b></div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-act="kit-gallery" data-id="${k.id}" data-idx="0">Photos (${(k.photos||[]).length}/${St.KIT_PHOTO_MAX})</button><button class="btn small" data-write data-act="edit-kit" data-id="${k.id}">Edit</button></div></div>`;}).join("")}</div>`
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-act="kit-gallery" data-id="${k.id}" data-idx="0">Photos (${(k.photos||[]).length}/${St.KIT_PHOTO_MAX})</button><button class="btn small" data-write data-act="edit-kit" data-id="${k.id}">Edit</button><button class="btn small primary" data-write data-act="kit-job" data-id="${k.id}">Start a job</button></div></div>`;}).join("")}</div>`
   :`<div class="panel empty">Kits are gear that travels together, like an A-camera build. Add cases to a kit and everything that lives in them comes along.</div>`}`;}
 
 /* ---------- maintenance ---------- */
 function vMaint(){const recs=[...S.maintenance.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
-  const q=val("maint-q");const toks=q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay=r=>{const i=G.item(r.item_id)||{};return [i.tag,i.name,i.brand,i.serial,r.type,r.description,r.vendor].join(" ").toLowerCase();};
-  const shown=recs.filter(r=>(toks.length?true:(UI.mFilter==="all"||r.status===UI.mFilter))&&(!toks.length||toks.every(t=>hay(r).includes(t))));
+  const q=val("maint-q");const toks=G.norm(q)?[q]:[];
+  const hay=r=>{const i=G.item(r.item_id)||{};return [i.tag,i.name,i.brand,i.serial,r.type,r.description,r.vendor];};
+  const shown=recs.filter(r=>(toks.length?true:(UI.mFilter==="all"||r.status===UI.mFilter))&&(!toks.length||G.matches(hay(r),q)));
   const gearHits=toks.length?G.searchItems(q,6):[];const due=G.serviceDue();
   const yr=String(new Date().getFullYear());
   return `<div class="head"><div class="sp"><span class="eyebrow">Maintenance</span><h1>Service and repairs</h1></div><button class="btn primary" data-write data-act="add-maint">Log</button></div>
   <div class="kpis"><div class="kpi"><span class="eyebrow">Open</span><span class="v">${recs.filter(r=>r.status==="open").length}</span><span class="s">Repairs and services</span></div>
     <div class="kpi"><span class="eyebrow">Service due</span><span class="v">${due.filter(d=>d.left<=0).length}</span><span class="s">${due.filter(d=>d.left>0).length} more within 14 days</span></div>
-    <div class="kpi"><span class="eyebrow">Spent in ${yr}</span><span class="v">${money(G.sum(recs.filter(r=>String(r.date).startsWith(yr)),G.mcost))}</span><span class="s">${money(G.sum(recs,G.mcost))} all time</span></div></div>
+    <div class="kpi"><span class="eyebrow">Spent in ${yr}</span><span class="v">${kpiMoney(G.sum(recs.filter(r=>String(r.date).startsWith(yr)),G.mcost))}</span><span class="s">${money(G.sum(recs,G.mcost))} all time</span></div></div>
   ${due.length?`<div class="panel" style="margin-bottom:14px"><div class="ptitle"><h2>Service schedule</h2></div>${due.map(d=>`<div class="row">${tagHTML(d.item)}<div class="grow"><b>${esc(d.item.name)}</b><div class="small muted">Every ${d.item.service_days} days · last ${fmtDate(d.item.last_serviced||d.item.purchase_date)}</div></div>
     ${chip(d.left<0?-d.left+"d overdue":d.left===0?"Due today":"Due "+fmtDate(d.due),d.left<0?"bad":d.left===0?"warn":"")}<button class="btn small" data-write data-act="add-maint" data-item="${d.item.id}" data-type="Service">Log</button></div>`).join("")}</div>`:""}
   <div class="toolbar"><input class="input" id="maint-q" data-keep placeholder="Search gear or records: tag, name, serial, repair notes" value="${esc(q)}" aria-label="Search gear or maintenance records">
@@ -370,8 +379,8 @@ function vMaint(){const recs=[...S.maintenance.values()].sort((a,b)=>String(b.da
       <span class="num small">${money(G.mcost(r))}</span>${r.status==="open"?`<button class="btn small" data-write data-act="done-maint" data-id="${r.id}">Done</button>`:chip("Done","ok")}</div>`;}).join("")||`<div class="empty">${toks.length?"No records match. Use Log next to a gear result to add one.":UI.mFilter==="open"?"No open maintenance.":"Nothing logged yet."}</div>`}</div>`;}
 
 /* ---------- labels ---------- */
-function labelPool(){const f=UI.labelFilter;const q=val("label-q").toLowerCase();
-  return G.items().filter(i=>i.status!=="retired"&&(!f||(f==="__cases"?i.is_case:i.category===f))&&(!q||[i.tag,i.name,i.room,i.shelf].join(" ").toLowerCase().includes(q))).sort(G.byTag);}
+function labelPool(){const f=UI.labelFilter;const q=val("label-q");
+  return G.items().filter(i=>i.status!=="retired"&&(!f||(f==="__cases"?i.is_case:i.category===f))&&G.matches([i.tag,i.name,i.brand,i.model,i.room,i.shelf],q)).sort(G.byTag);}
 function vLabels(){const pool=labelPool();const sel=G.items().filter(i=>UI.labelSel.has(i.id)).sort(G.byTag);const L=window.GCLabels.LAYOUTS;
   return `<div class="head"><div class="sp"><span class="eyebrow">QR labels</span><h1>Print labels</h1></div><button class="btn primary" data-act="print-labels" ${sel.length?"":"disabled"}>Print ${sel.length} label${sel.length===1?"":"s"}</button></div>
   <div class="panel pad stack">
@@ -450,9 +459,19 @@ function closeModal(){$("#modal").hidden=true;$("#modal").innerHTML="";for(const
 const mh=t=>`<div class="mh"><h2>${t}</h2><button class="btn small" data-act="close-modal">Close</button></div>`;
 const crewOptions=sel=>[...S.profiles.values()].filter(p=>p.role==="admin"||p.role==="crew").sort((a,b)=>String(a.name).localeCompare(String(b.name)))
   .map(p=>`<option value="${p.id}" ${p.id===sel?"selected":""}>${esc(p.name||p.email)}</option>`).join("");
-function jobForm(id){const j=id?S.jobs.get(id):{name:"",starts_on:G.today(),due_on:G.addDays(G.today(),1),responsible_id:S.me&&S.me.id,notes:""};M.id=id||null;
-  openModal(`${mh(id?"Edit job":"New job")}<form data-form="job"><div class="mb">
+/* A new job can start from a saved kit or a past job's gear ("saved pulls"). */
+function startFromHTML(sel){const kits=[...S.kits.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  const jobs=[...S.jobs.values()].filter(x=>x.status!=="cancelled").sort((a,b)=>String(b.starts_on||b.created_at||"").localeCompare(String(a.starts_on||a.created_at||""))).slice(0,30);
+  return `<label class="f">Start from<select class="input" name="start_from"><option value="">An empty pull sheet</option>
+    ${kits.length?`<optgroup label="Saved kits">${kits.map(k=>`<option value="kit:${k.id}" ${sel==="kit:"+k.id?"selected":""}>${esc(k.name)}</option>`).join("")}</optgroup>`:""}
+    ${jobs.length?`<optgroup label="Past jobs: same gear again">${jobs.map(x=>`<option value="job:${x.id}" ${sel==="job:"+x.id?"selected":""}>${esc(x.name)}${x.starts_on?" · "+fmtDate(x.starts_on):""}</option>`).join("")}</optgroup>`:""}
+    </select><span class="hint">Loads that gear onto the pull sheet. You can still add or remove items before checking out.</span></label>`;}
+function jobForm(id,opts){opts=opts||{};const src=opts.fromJob&&S.jobs.get(opts.fromJob);
+  const j=id?S.jobs.get(id):{name:src?src.name:"",starts_on:G.today(),due_on:G.addDays(G.today(),1),responsible_id:src&&src.responsible_id||S.me&&S.me.id,notes:src?src.notes||"":""};M.id=id||null;
+  if(src&&!G.linesOf(src.id).length)St.loadJobLines(src.id);
+  openModal(`${mh(id?"Edit job":src?"Pull again":"New job")}<form data-form="job"><div class="mb">
     <label class="f">Job or production *<input class="input" name="name" required value="${esc(j.name)}" placeholder="e.g. Harbour Coffee commercial" autofocus></label>
+    ${id?"":startFromHTML(src?"job:"+src.id:opts.fromKit?"kit:"+opts.fromKit:"")}
     <div class="fg"><label class="f">Gear goes out<input class="input" type="date" name="starts_on" value="${esc(j.starts_on||"")}"></label><label class="f">Due back<input class="input" type="date" name="due_on" value="${esc(j.due_on||"")}"></label></div>
     <label class="f">Responsible crew member<select class="input" name="responsible_id">${crewOptions(j.responsible_id)}</select><span class="hint">They answer for this gear until the job closes, even if someone else brings it back.</span></label>
     <label class="f">Notes<input class="input" name="notes" value="${esc(j.notes||"")}" placeholder="Location, call time, anything to remember"></label><div class="err small" id="f-err" style="color:var(--bad)"></div></div>
@@ -496,7 +515,7 @@ function submitItem(f){const fd=new FormData(f);const g=k=>String(fd.get(k)??"")
   const clash=tags.find(t=>G.items().some(i=>String(i.tag).toUpperCase()===t));if(clash){err.textContent=`Tag ${clash} is already used.`;return;}
   tags.forEach((tag,ix)=>{const r=St.insert("items",Object.assign({},d,{tag,serial:ix?"":d.serial,status:"available",in_case_id:d.home_case_id}));St.log("created",{item_id:r.id});});
   toast(copies>1?`Added ${copies} × ${d.name}`:`Added ${d.tag}`,"ok");closeModal();}
-function kitForm(id){const k=id?S.kits.get(id):{name:"",tag:G.nextKitTag(),description:"",item_ids:[]};M.kind="kit";M.id=id||null;M.picker={ids:(k.item_ids||[]).slice(),q:""};
+function kitForm(id,base){const k=id?S.kits.get(id):Object.assign({name:"",tag:G.nextKitTag(),description:"",item_ids:[]},base||{});M.kind="kit";M.id=id||null;M.picker={ids:(k.item_ids||[]).slice(),q:""};
   openModal(`${mh(id?"Edit kit":"New kit")}<form data-form="kit" autocomplete="off"><div class="mb">
     <div class="fg"><label class="f">Kit name *<input class="input" name="name" required value="${esc(k.name)}" placeholder="e.g. A-cam FX6 documentary" autofocus></label><label class="f">Kit tag<input class="input" name="tag" value="${esc(k.tag||"")}"></label></div>
     <label class="f">What it's for<input class="input" name="description" value="${esc(k.description)}"></label>
@@ -541,9 +560,9 @@ function kitGallery(kitId,idx){const k=S.kits.get(kitId);if(!k)return;const ps=k
    or which other case in the cage it went into (that case then joins the job). */
 const caseBtn=(l,c,extra)=>`<button type="button" class="row click" style="width:100%;background:none;border:0;border-top:1px solid var(--line);text-align:left" data-act="wrap-pick" data-line="${l.id}" data-case="${c.id}">${thumbHTML(c,true)}${tagHTML(c)}<span class="grow">${esc(c.name)}${extra||""}</span></button>`;
 function wrapPickOthersHTML(){const p=M.wpick;const job=S.jobs.get(p.job);const l=S.job_lines.get(p.line);if(!job||!l)return"";
-  const onJob=new Set(G.linesOf(job.id).map(x=>x.item_id));const toks=p.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const onJob=new Set(G.linesOf(job.id).map(x=>x.item_id));const toks=G.norm(p.q)?[p.q]:[];
   const pool=G.items().filter(c=>c.is_case&&!onJob.has(c.id)&&c.status!=="retired");
-  const hits=toks.length?pool.filter(c=>toks.every(t=>[c.tag,c.name,c.room,c.shelf].join(" ").toLowerCase().includes(t))).sort(G.byTag).slice(0,8):[];
+  const hits=toks.length?pool.filter(c=>G.matches([c.tag,c.name,c.room,c.shelf],p.q)).sort(G.byTag).slice(0,8):[];
   return `<div class="scanbar"><input class="input" id="wpick-q" placeholder="Search all ${pool.length} cases: tag or name" value="${esc(p.q)}" autocomplete="off" style="font-size:15px;border-width:1px"></div>
     ${toks.length?(hits.length?`<div class="panel" style="margin-top:6px">${hits.map(c=>{const why=G.caseUsable(job,c);
       return why?`<div class="row muted">${thumbHTML(c,true)}${tagHTML(c)}<span class="grow">${esc(c.name)}<div class="small">${esc(why)}</div></span></div>`:caseBtn(l,c,`<div class="small muted">Not on this job yet. Picking it adds it.</div>`);}).join("")}</div>`
@@ -650,6 +669,11 @@ document.addEventListener("click",e=>{
     case"jobfilter":UI.jobFilter=t.dataset.v;break;
     case"new-job":jobForm();return;
     case"edit-job":jobForm(id);return;
+    case"pull-again":jobForm(null,{fromJob:id});return;
+    case"kit-job":jobForm(null,{fromKit:id});return;
+    case"job-to-kit":{const j=S.jobs.get(id);if(!j)return;const ids=G.jobGearIds(j);
+      if(!ids.length){toast(G.linesOf(id).length?"Everything on this job was left behind, so there's nothing to save.":"This job has no gear yet.","bad");return;}
+      kitForm(null,{name:j.name,description:"Saved from the job "+j.name,item_ids:ids});return;}
     case"cancel-job":{St.patch("jobs",id,{status:"cancelled"});G.linesOf(id).forEach(l=>{if(["planned","pulled","left"].includes(l.state))St.remove("job_lines",l.id);});closeModal();toast("Job cancelled");break;}
     case"job-kit":{const k=S.kits.get(id);if(!k||!job)break;if((job.kit_ids||[]).includes(id)){G.removeKit(job,k);toast(k.name+" removed");}else{const n=G.addKit(job,k);toast(`${k.name}: ${n} items added`,"ok");}break;}
     case"pick-code":{const inp=t.dataset.for;UI.inputs[inp]="";handleCode(t.dataset.code,false);break;}
@@ -770,7 +794,12 @@ document.addEventListener("submit",e=>{const f=e.target;const k=f.dataset.form;i
   if(k==="job"){if(!g("name")){$("#f-err").textContent="Name the job.";return;}
     const d={name:g("name"),starts_on:g("starts_on")||null,due_on:g("due_on")||g("starts_on")||null,responsible_id:g("responsible_id")||null,notes:g("notes")};
     if(M.id){St.patch("jobs",M.id,d);closeModal();toast("Saved","ok");}
-    else{const j=St.insert("jobs",Object.assign({status:"booked",kit_ids:[],created_by:S.me&&S.me.id},d));closeModal();go("job-"+j.id);return;}
+    else{const j=St.insert("jobs",Object.assign({status:"booked",kit_ids:[],created_by:S.me&&S.me.id},d));const sf=g("start_from");closeModal();
+      if(sf.startsWith("kit:")){const k=S.kits.get(sf.slice(4));if(k){const n=G.addKit(S.jobs.get(j.id),k);toast(`${k.name}: ${n} items on the pull sheet`,"ok");}}
+      else if(sf.startsWith("job:")){const from=S.jobs.get(sf.slice(4));
+        const copy=()=>{const n=G.copyJobGear(from,S.jobs.get(j.id));toast(n?`${n} items from ${from.name} on the pull sheet`:`${from.name} had no gear to copy`,n?"ok":"bad");};
+        if(from&&!G.linesOf(from.id).length)St.loadJobLines(from.id).then(copy);else if(from)copy();}
+      go("job-"+j.id);return;}
   }
   if(k==="item")submitItem(f);
   if(k==="kit"){if(!g("name")){$("#f-err").textContent="Name the kit.";return;}const d={name:g("name"),tag:g("tag").toUpperCase()||null,description:g("description"),item_ids:M.picker.ids.slice()};

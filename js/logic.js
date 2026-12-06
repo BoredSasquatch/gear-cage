@@ -51,8 +51,15 @@ function findCode(code){const c=cleanCode(code);if(!c)return null;
   for(const i of S.items.values())if(String(i.tag||"").toUpperCase()===c||(i.serial&&String(i.serial).toUpperCase()===c))return{type:"item",obj:i};
   for(const k of S.kits.values())if(String(k.tag||"").toUpperCase()===c)return{type:"kit",obj:k};
   return null;}
-function searchItems(q,limit){const toks=String(q||"").toLowerCase().split(/\s+/).filter(Boolean);if(!toks.length)return[];
-  return items().filter(i=>{const hay=[i.tag,i.name,i.brand,i.model,i.serial,i.category].join(" ").toLowerCase();return toks.every(t=>hay.includes(t));}).sort(byTag).slice(0,limit||8);}
+/* Search matching used everywhere: ignores capitals, spaces and punctuation, so "fx 6", "FX6" and "fx-6" match,
+   and "cf express" finds "CFexpress". Several words match in any order. */
+const norm=s=>String(s==null?"":s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g,"");
+function matches(fields,q){const qs=String(q==null?"":q).trim();if(!qs)return true;
+  const hn=norm(Array.isArray(fields)?fields.join(" "):fields);const qn=norm(qs);if(!qn)return true;
+  if(hn.includes(qn))return true;
+  const toks=qs.split(/[\s,;\/|]+/).map(norm).filter(Boolean);return toks.length>1&&toks.every(t=>hn.includes(t));}
+function searchItems(q,limit){if(!norm(q))return[];
+  return items().filter(i=>matches([i.tag,i.name,i.brand,i.model,i.serial,i.category],q)).sort(byTag).slice(0,limit||8);}
 function nextTag(cat,extra){const p=PREFIX[cat]||"ACC";let max=0;items().forEach(i=>{const m=String(i.tag||"").match(new RegExp("^"+p+"-(\\d+)$"));if(m)max=Math.max(max,+m[1]);});return p+"-"+String(max+1+(extra||0)).padStart(4,"0");}
 function nextKitTag(){let max=0;[...S.kits.values()].forEach(k=>{const m=String(k.tag||"").match(/^KIT-(\d+)$/);if(m)max=Math.max(max,+m[1]);});return"KIT-"+String(max+1).padStart(3,"0");}
 
@@ -82,6 +89,14 @@ function issueFor(job,i){ // why this item can't go out on this job right now
   return null;}
 
 /* ---------- planning ---------- */
+/* Saved pulls: reuse a job's gear. Only the gear chosen directly (kits, items added or scanned) is copied;
+   addLine brings back each item's companions and each case's contents by itself. Items left behind are skipped. */
+function jobGearLines(job){return linesOf(job.id).filter(l=>l.state!=="left"&&l.via!=="companion"&&l.via!=="case");}
+function jobGearIds(job){return [...new Set(jobGearLines(job).map(l=>l.item_id))].filter(id=>item(id));}
+function copyJobGear(from,to){let n=0;const seen=new Set();
+  jobGearLines(from).forEach(l=>{n+=addLine(to,l.item_id,{kitId:l.kit_id&&S.kits.get(l.kit_id)?l.kit_id:null,via:l.kit_id?"kit":"added"},seen);});
+  const kits=(from.kit_ids||[]).filter(k=>S.kits.get(k));if(kits.length)St.patch("jobs",to.id,{kit_ids:[...new Set([...(to.kit_ids||[]),...kits])]});
+  return n;}
 function addLine(job,itemId,opts,seen){opts=opts||{};seen=seen||new Set();if(seen.has(itemId))return 0;seen.add(itemId);
   const it=item(itemId);if(!it)return 0;let n=0;
   if(!lineFor(job.id,itemId)){St.insert("job_lines",{job_id:job.id,item_id:itemId,kit_id:opts.kitId||null,via:opts.via||"added",parent_id:opts.parentId||null,state:opts.state||"planned"});n++;}
@@ -226,7 +241,7 @@ function serviceDue(){const r=[];items().forEach(i=>{if(!num(i.service_days)||i.
   const last=i.last_serviced||i.purchase_date;const due=last?addDays(last,num(i.service_days)):today();const left=diffDays(today(),due);
   if(left<=14)r.push({item:i,due,left});});return r.sort((a,b)=>a.left-b.left);}
 
-window.GC={CATS,PREFIX,STATUS,JOB_STATUS,LEAVE_REASONS,SERVICE_TYPES,num,repl,buy,mcost,toDisp,dispCur,rate,needsRate,sum,iso,today,parseD,diffDays,addDays,byTag,items,item,person,personName,
+window.GC={norm,matches,jobGearIds,copyJobGear,CATS,PREFIX,STATUS,JOB_STATUS,LEAVE_REASONS,SERVICE_TYPES,num,repl,buy,mcost,toDisp,dispCur,rate,needsRate,sum,iso,today,parseD,diffDays,addDays,byTag,items,item,person,personName,
   linesOf,lineFor,caseContents,packedIn,activeJobs,jobHolding,cleanCode,findCode,searchItems,nextTag,nextKitTag,whereIs,clashesFor,issueFor,overlaps,
   addLine,addKit,removeKit,removeLine,pullScan,pullSummary,confirmOut,caseUsable,addCaseAtWrap,caseCheckLines,confirmCase,wrapScan,wrapMark,wrapSummary,finishWrap,studioScan,checkInLine,undoCheckIn,studioSummary,closeJob,
   finishMaint,serviceDue};
