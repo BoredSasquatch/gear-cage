@@ -16,11 +16,17 @@ const num=v=>(v===null||v===undefined||v===""||isNaN(Number(v)))?0:Number(v);
    (settings.currency), converted with settings.usd_rate (rupees per US dollar). */
 const dispCur=()=>S.settings.currency==="USD"?"USD":"LKR";
 const rate=()=>num(S.settings.usd_rate);
-function needsRate(){const d=dispCur();return !rate()&&(items().some(i=>(i.cost_currency||"LKR")!==d&&(num(i.purchase_cost)||num(i.replacement_cost)))||[...S.maintenance.values()].some(r=>(r.cost_currency||"LKR")!==d&&num(r.cost)));}
+/* Costs and ownership: after database update 4 they live in the admin-only item_finance table (one row per item, same id).
+   Crew never receive those rows. fin(i) is the item with its finance row laid over it; before the update the costs are still on the item. */
+const FIN_KEYS=["purchase_cost","replacement_cost","cost_currency","owner"];
+function fin(i){if(!i)return i;const f=S.item_finance&&S.item_finance.get(i.id);if(!f)return i;const o=Object.assign({},i);
+  FIN_KEYS.forEach(k=>{if(k in f)o[k]=f[k];});if(!o.cost_currency)o.cost_currency=i.cost_currency||"LKR";return o;}
+function needsRate(){const d=dispCur();return !rate()&&(items().some(x=>{const i=fin(x);return (i.cost_currency||"LKR")!==d&&(num(i.purchase_cost)||num(i.replacement_cost));})||[...S.maintenance.values()].some(r=>(r.cost_currency||"LKR")!==d&&num(r.cost)));}
 function toDisp(v,cur){v=num(v);if(!v)return 0;const d=dispCur();cur=cur==="USD"?"USD":"LKR";if(cur===d)return v;const r=rate();if(!r)return 0;
   return cur==="USD"?v*r:v/r;}
-const repl=i=>i?toDisp(i.replacement_cost!=null&&i.replacement_cost!==""?i.replacement_cost:i.purchase_cost,i.cost_currency):0;
-const buy=i=>i?toDisp(i.purchase_cost,i.cost_currency):0;
+const repl=x=>{if(!x)return 0;const i=fin(x);return toDisp(i.replacement_cost!=null&&i.replacement_cost!==""?i.replacement_cost:i.purchase_cost,i.cost_currency);};
+const buy=x=>{if(!x)return 0;const i=fin(x);return toDisp(i.purchase_cost,i.cost_currency);};
+const owners=()=>[...new Set(items().map(x=>fin(x).owner).filter(Boolean))].sort();
 const mcost=r=>r?toDisp(r.cost,r.cost_currency):0;
 const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -241,7 +247,7 @@ function serviceDue(){const r=[];items().forEach(i=>{if(!num(i.service_days)||i.
   const last=i.last_serviced||i.purchase_date;const due=last?addDays(last,num(i.service_days)):today();const left=diffDays(today(),due);
   if(left<=14)r.push({item:i,due,left});});return r.sort((a,b)=>a.left-b.left);}
 
-window.GC={norm,matches,jobGearIds,copyJobGear,CATS,PREFIX,STATUS,JOB_STATUS,LEAVE_REASONS,SERVICE_TYPES,num,repl,buy,mcost,toDisp,dispCur,rate,needsRate,sum,iso,today,parseD,diffDays,addDays,byTag,items,item,person,personName,
+window.GC={fin,owners,norm,matches,jobGearIds,copyJobGear,CATS,PREFIX,STATUS,JOB_STATUS,LEAVE_REASONS,SERVICE_TYPES,num,repl,buy,mcost,toDisp,dispCur,rate,needsRate,sum,iso,today,parseD,diffDays,addDays,byTag,items,item,person,personName,
   linesOf,lineFor,caseContents,packedIn,activeJobs,jobHolding,cleanCode,findCode,searchItems,nextTag,nextKitTag,whereIs,clashesFor,issueFor,overlaps,
   addLine,addKit,removeKit,removeLine,pullScan,pullSummary,confirmOut,caseUsable,addCaseAtWrap,caseCheckLines,confirmCase,wrapScan,wrapMark,wrapSummary,finishWrap,studioScan,checkInLine,undoCheckIn,studioSummary,closeJob,
   finishMaint,serviceDue};

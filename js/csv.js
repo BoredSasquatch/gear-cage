@@ -3,14 +3,14 @@
 "use strict";
 const G=window.GC, St=window.GCStore, S=St.S;
 const COLS=[["Tag","tag"],["Name","name"],["Brand","brand"],["Model","model"],["Category","category"],["Quantity","qty"],["Serial","serial"],["Room","room"],["Shelf","shelf"],
-  ["Is case","is_case"],["Home case","home_case"],["Status","status"],["Critical","critical"],["Purchase date","purchase_date"],["Purchase cost","purchase_cost"],["Replacement cost","replacement_cost"],["Currency","cost_currency"],
+  ["Is case","is_case"],["Home case","home_case"],["Status","status"],["Critical","critical"],["Purchase date","purchase_date"],["Purchase cost","purchase_cost"],["Replacement cost","replacement_cost"],["Currency","cost_currency"],["Owner","owner"],
   ["Supplier","supplier"],["Service every (days)","service_days"],["Last serviced","last_serviced"],["Always goes out with","companions"],["Notes","notes"]];
 const ALIASES={assettag:"tag",tag:"tag",barcode:"tag",qr:"tag",name:"name",item:"name",itemname:"name",description:"name",brand:"brand",make:"brand",manufacturer:"brand",model:"model",category:"category",type:"category",
   quantity:"qty",qty:"qty",units:"qty",count:"qty",serial:"serial",serialnumber:"serial",sn:"serial",room:"room",location:"room",shelf:"shelf",shelforcase:"shelf",bin:"shelf",
   iscase:"is_case",case:"is_case",container:"is_case",homecase:"home_case",livesin:"home_case",storedin:"home_case",packedin:"home_case",
   status:"status",critical:"critical",purchasedate:"purchase_date",purchased:"purchase_date",datepurchased:"purchase_date",purchasecost:"purchase_cost",purchaseprice:"purchase_cost",cost:"purchase_cost",price:"purchase_cost",paid:"purchase_cost",
   replacementcost:"replacement_cost",replacementvalue:"replacement_cost",replacement:"replacement_cost",currency:"cost_currency",cur:"cost_currency",pricecurrency:"cost_currency",costcurrency:"cost_currency",supplier:"supplier",vendor:"supplier",serviceeverydays:"service_days",serviceevery:"service_days",serviceinterval:"service_days",servicedays:"service_days",
-  lastserviced:"last_serviced",lastservice:"last_serviced",alwaysgoesoutwith:"companions",goeswith:"companions",companions:"companions",accessories:"companions",notes:"notes",note:"notes",comments:"notes"};
+  lastserviced:"last_serviced",lastservice:"last_serviced",alwaysgoesoutwith:"companions",goeswith:"companions",companions:"companions",accessories:"companions",notes:"notes",note:"notes",comments:"notes",owner:"owner",ownership:"owner",ownedby:"owner",owned:"owner"};
 const STATUS_WORDS={instudio:"available",available:"available",instock:"available",ok:"available",inrepair:"maintenance",repair:"maintenance",maintenance:"maintenance",missing:"lost",lost:"lost",stolen:"lost",retired:"retired",sold:"retired",out:"out"};
 const cell=v=>{v=v==null?"":String(v);return/[",\n\r;]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
 const toCSV=rows=>"﻿"+rows.map(r=>r.map(cell).join(",")).join("\r\n");
@@ -18,12 +18,12 @@ const normH=h=>String(h||"").toLowerCase().replace(/[^a-z0-9]/g,"");
 const yes=v=>/^(y|yes|true|1|x|critical|case)$/i.test(String(v||"").trim());
 
 function exportRows(){const tagOf=id=>{const x=G.item(id);return x?x.tag:"";};
-  return [COLS.map(c=>c[0]),...G.items().sort(G.byTag).map(i=>COLS.map(([,k])=>k==="qty"?"":k==="status"?(G.STATUS[i.status]||G.STATUS.available)[0]:k==="critical"?(i.critical?"Yes":"No"):
+  return [COLS.map(c=>c[0]),...G.items().sort(G.byTag).map(G.fin).map(i=>COLS.map(([,k])=>k==="qty"?"":k==="status"?(G.STATUS[i.status]||G.STATUS.available)[0]:k==="critical"?(i.critical?"Yes":"No"):
     k==="is_case"?(i.is_case?"Yes":"No"):k==="cost_currency"?(i.cost_currency||"LKR"):k==="home_case"?tagOf(i.home_case_id):k==="companions"?(i.companions||[]).map(tagOf).filter(Boolean).join("; "):i[k]??""))];}
 function templateRows(){return [COLS.map(c=>c[0]),
-  ["CSE-0001","EXAMPLE: Pelican 1610 A-cam case","Pelican","1610","Case","1","","Cage A","Floor","Yes","","In studio","No","2024-03-12","389","419","USD","","","","","Cases get their own QR label"],
-  ["","EXAMPLE: Sony FX6 body","Sony","ILME-FX6","Camera","1","EX5012345","Cage A","Shelf 1","No","CSE-0001","In studio","No","2024-03-12","5999","6299","USD","B&H","365","2025-10-02","","Home case CSE-0001: lives in that Pelican"],
-  ["","EXAMPLE: SDI cable 3 ft","","","Cable","4","","Cage B","Cable drawer","No","","","Yes","2025-01-09","7500","8500","LKR","","","","","Quantity 4 makes four tagged cables. Delete the EXAMPLE rows before you import"]];}
+  ["CSE-0001","EXAMPLE: Pelican 1610 A-cam case","Pelican","1610","Case","1","","Cage A","Floor","Yes","","In studio","No","2024-03-12","389","419","USD","KPPL","","","","","Cases get their own QR label"],
+  ["","EXAMPLE: Sony FX6 body","Sony","ILME-FX6","Camera","1","EX5012345","Cage A","Shelf 1","No","CSE-0001","In studio","No","2024-03-12","5999","6299","USD","NDeS","B&H","365","2025-10-02","","Home case CSE-0001: lives in that Pelican"],
+  ["","EXAMPLE: SDI cable 3 ft","","","Cable","4","","Cage B","Cable drawer","No","","","Yes","2025-01-09","7500","8500","LKR","","","","","","Quantity 4 makes four tagged cables. Delete the EXAMPLE rows before you import"]];}
 
 function parseCSV(t){t=String(t).replace(/^﻿/,"");const first=t.split(/\r?\n/,1)[0]||"";const cnt=c=>first.split(c).length-1;
   const d=[",",";","\t"].sort((a,b)=>cnt(b)-cnt(a))[0];const rows=[];let row=[],f="",q=false;
@@ -57,7 +57,7 @@ function plan(rows,opts){
     if(!Object.values(raw).some(Boolean))return;
     if(/^example\b/i.test(raw.name||"")){e.action="skip";e.warns.push("Template example row");res.entries.push(e);return;}
     if(!raw.name)e.errors.push("Name is missing");
-    const d=e.data;["name","brand","model","serial","room","shelf","supplier","notes"].forEach(k=>{if(raw[k])d[k]=raw[k];});
+    const d=e.data;["name","brand","model","serial","room","shelf","supplier","notes","owner"].forEach(k=>{if(raw[k])d[k]=raw[k];});
     if(raw.category){const c=G.CATS.find(c=>[c[0].toLowerCase(),c[1].toLowerCase(),c[0].toLowerCase()+"s"].includes(raw.category.toLowerCase()));
       if(c)d.category=c[0];else{d.category="Accessory";e.warns.push(`Category "${raw.category}" isn't a known one, filed under Accessory`);}}
     if(raw.is_case)d.is_case=yes(raw.is_case);if(d.category==="Case"&&raw.is_case===undefined)d.is_case=true;
@@ -100,8 +100,9 @@ function run(p){ // returns the list of writes as functions so the caller can sh
   order.forEach(e=>{
     if(e.action==="new")e.tags.forEach((tag,ix)=>{const d=Object.assign({category:"Accessory",status:"available",critical:false,is_case:false,companions:[]},e.data,{id:e.ids[ix],tag});
       const c=comp(e);if(c)d.companions=c.filter(x=>x!==d.id);const h=home(e);if(h)d.home_case_id=h,d.in_case_id=h;if(ix>0&&d.serial)d.serial="";
+      if(St.S.mode==="live"&&!St.S.hasFinance)delete d.owner;   // the owner column arrives with database update 4
       jobs.push(()=>St.insert("items",d));});
-    if(e.action==="update"){const patch=Object.assign({},e.data);const c=comp(e);if(c)patch.companions=c.filter(x=>x!==e.id);const h=home(e);if(h)patch.home_case_id=h;
+    if(e.action==="update"){const patch=Object.assign({},e.data);if(St.S.mode==="live"&&!St.S.hasFinance)delete patch.owner;const c=comp(e);if(c)patch.companions=c.filter(x=>x!==e.id);const h=home(e);if(h)patch.home_case_id=h;
       jobs.push(()=>St.patch("items",e.id,patch));}});
   return jobs;}
 window.GCCsv={COLS,toCSV,exportRows,templateRows,parseCSV,plan,summary,run,parseMoney,parseDateCell};

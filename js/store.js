@@ -4,7 +4,7 @@
 (function(){
 "use strict";
 const CFG = window.GC_CONFIG || {};
-const TABLES = ["items","kits","jobs","job_lines","maintenance","profiles"];
+const TABLES = ["items","kits","jobs","job_lines","maintenance","profiles","item_finance"];
 const LS = {
   get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true;}catch(e){return false;}}
@@ -16,6 +16,7 @@ const nowISO = () => new Date().toISOString();
 const S = {
   mode: (CFG.supabaseUrl && CFG.supabaseAnonKey) ? "live" : "demo",
   items:new Map(), kits:new Map(), jobs:new Map(), job_lines:new Map(), maintenance:new Map(), profiles:new Map(),
+  item_finance:new Map(), hasFinance:false,   // admin-only costs and ownership (database update 4); crew always get an empty table
   events:[], settings:{studio:"Kehelmala Productions",currency:"LKR",allowed_domain:"",owner_email:""},
   me:null, session:null, online:navigator.onLine, syncing:false, lastSync:null, loaded:false,
   outbox:[], failed:[], error:""
@@ -117,6 +118,9 @@ async function refresh(){
     const recentClosed=jobs.filter(j=>j.status==="closed").sort((a,b)=>String(b.closed_at).localeCompare(String(a.closed_at))).slice(0,30).map(j=>j.id);
     const ids=[...openIds,...recentClosed];let lines=[];
     for(let i=0;i<ids.length;i+=80){lines=lines.concat(await fetchAll("job_lines",q=>q.in("job_id",ids.slice(i,i+80))));}
+    // Costs and ownership live in an admin-only table. Crew get no rows back; before database update 4 the table doesn't exist yet.
+    let fin=[];try{fin=await fetchAll("item_finance");S.hasFinance=true;}catch(e){S.hasFinance=false;}
+    S.item_finance=new Map(fin.map(r=>[r.id,r]));
     S.items=new Map(items.map(r=>[r.id,r]));S.kits=new Map(kits.map(r=>[r.id,r]));S.jobs=new Map(jobs.map(r=>[r.id,r]));
     S.maintenance=new Map(maint.map(r=>[r.id,r]));S.profiles=new Map(profiles.map(r=>[r.id,r]));S.job_lines=new Map(lines.map(r=>[r.id,r]));
     if(settings.data)S.settings=settings.data;

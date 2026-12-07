@@ -37,7 +37,11 @@ function thumbHTML(i,placeholder){if(!i)return"";
   return canWrite()?`<button type="button" class="thumb ph add" data-act="photo-add" data-id="${i.id}" aria-label="Add a photo of ${esc(i.name)}" title="Add photo">${IC.cam}</button>`:`<span class="thumb ph" aria-hidden="true">${IC.cam}</span>`;}
 const isOverdue=j=>(j.status==="out"||j.status==="wrapped")&&j.due_on&&G.diffDays(j.due_on,G.today())>0;
 const canWrite=()=>S.me&&(S.me.role==="admin"||S.me.role==="crew");
-const isAdmin=()=>S.me&&S.me.role==="admin";
+/* Admins see costs, ownership, import/export and people. "View as crew" lets an admin see the app exactly as crew do.
+   The database enforces the same split (update 4): crew never receive costs or ownership, and can't delete. */
+const realAdmin=()=>!!(S.me&&S.me.role==="admin");
+const isAdmin=()=>realAdmin()&&!UI.viewAsCrew;
+const showFin=()=>isAdmin();
 const CHECK='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
 const IC={
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -49,7 +53,7 @@ const IC={
 };
 
 /* ---------- UI state and routing ---------- */
-const UI={v:"home",id:null,inputs:{},jobFilter:"active",gearQ:"",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",showLeft:true};
+const UI={viewAsCrew:LSx.get("gc-view-as-crew",false),v:"home",id:null,inputs:{},jobFilter:"active",gearQ:"",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",showLeft:true};
 const M={};
 const VIEWS={home:vHome,jobs:vJobs,job:vJob,gear:vGear,item:vItem,kits:vKits,maint:vMaint,labels:vLabels,people:vPeople,more:vMore,settings:vSettings};
 function route(){const h=(location.hash||"").slice(1);const m=h.match(/^(job|item)-(.+)$/);
@@ -110,7 +114,9 @@ function syncHTML(){
 function bannersHTML(){let h="";
   if(S.mode==="demo")h+=`<div class="banner"><div class="grow"><b>Demo mode.</b> Example gear, saved on this device only. Follow the setup guide to connect Supabase and share it with your crew.</div></div>`;
   if(S.error)h+=`<div class="banner bad"><div class="grow">${esc(S.error)}</div></div>`;
-  if(G.needsRate())h+=`<div class="banner"><div class="grow"><b>Some prices are in ${G.dispCur()==="LKR"?"US dollars":"rupees"}.</b> Set an exchange rate so totals include them.</div>${isAdmin()?`<a class="btn small" href="#settings">Set rate</a>`:""}</div>`;
+  if(realAdmin()&&UI.viewAsCrew)h+=`<div class="banner"><div class="grow"><b>Viewing as crew.</b> Costs, ownership and admin tools are hidden, exactly as crew see the app.</div><button class="btn small" data-act="view-as-crew" data-v="off">Back to admin view</button></div>`;
+  if(showFin()&&G.needsRate())h+=`<div class="banner"><div class="grow"><b>Some prices are in ${G.dispCur()==="LKR"?"US dollars":"rupees"}.</b> Set an exchange rate so totals include them.</div><a class="btn small" href="#settings">Set rate</a></div>`;
+  if(isAdmin()&&S.mode==="live"&&S.loaded&&!S.hasFinance&&navigator.onLine)h+=`<div class="banner bad"><div class="grow"><b>Costs are still visible to crew.</b> Run database update 4 in Supabase to make costs and ownership admin-only.</div></div>`;
   if(S.failed.length)h+=`<div class="banner bad"><div class="grow">${S.failed.length} change${S.failed.length>1?"s":""} couldn't be saved to the server.</div><a class="btn small" href="#settings">See details</a></div>`;
   if(G.items().some(i=>i.example)&&S.mode!=="demo")h+=`<div class="banner"><div class="grow">Example data is loaded. Remove it once your own gear is in.</div><a class="btn small" href="#settings">Remove examples</a></div>`;
   return h;}
@@ -148,20 +154,26 @@ function vHome(){
   const first=(S.me&&S.me.name||"").split(" ")[0];
   if(!all.length)return `<div class="head"><div class="sp"><span class="eyebrow">Welcome${first?", "+esc(first):""}</span><h1>The cage is empty</h1></div></div>
     <div class="panel pad stack"><div>Add your gear first: each item and each case gets a QR label. The quickest way is a spreadsheet import.</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-write data-act="import">Import from a spreadsheet</button><button class="btn" data-write data-act="add-item">Add one item</button></div></div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${isAdmin()?`<button class="btn primary" data-write data-act="import">Import from a spreadsheet</button>`:""}<button class="btn" data-write data-act="add-item">Add one item</button></div></div>`;
   return `<div class="head"><div class="sp"><span class="eyebrow">${fmtDate(G.today())}${first?" · Hi "+esc(first):""}</span><h1>${esc(S.settings.studio||"Studio")}</h1></div>
     <button class="btn primary" data-write data-act="new-job">New job</button></div>
   <div class="stack">
   ${mine.length?`<div class="panel"><div class="ptitle"><h2>Your jobs</h2></div>${mine.map(jobCard).join("")}</div>`:""}
   <div class="panel"><div class="ptitle"><h2>${mine.length?"Other jobs":"Jobs on now and coming up"}</h2><a class="btn small" href="#jobs">All jobs</a></div>
     ${others.length?others.map(jobCard).join(""):`<div class="empty">${mine.length?"No other jobs.":"No jobs booked. Start one when a shoot is planned."}</div>`}</div>
-  <div class="kpis">
+  ${showFin()?`<div class="kpis">
     <div class="kpi"><span class="eyebrow">Out now</span><span class="v">${out.length}</span><span class="s">${money(G.sum(out,G.repl))} of gear</span></div>
     <div class="kpi ${lost.length?"alert":""}"><span class="eyebrow">Missing</span><span class="v">${lost.length}</span><span class="s">${money(G.sum(lost,G.repl))} to replace</span></div>
     <div class="kpi hero"><span class="eyebrow">Cost to replace</span><span class="v">${kpiMoney(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">Everything in the cage</span></div>
-    <div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">${live.length} items</span></div></div>
+    <div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">${live.length} items</span></div></div>`
+  :`<div class="kpis">
+    <div class="kpi"><span class="eyebrow">Out now</span><span class="v">${out.length}</span><span class="s">items on jobs</span></div>
+    <div class="kpi ${lost.length?"alert":""}"><span class="eyebrow">Missing</span><span class="v">${lost.length}</span><span class="s">items to find</span></div>
+    <div class="kpi"><span class="eyebrow">In repair</span><span class="v">${repair.length}</span><span class="s">out of service</span></div>
+    <div class="kpi"><span class="eyebrow">In the cage</span><span class="v">${live.length}</span><span class="s">items</span></div></div>`}
   <div class="panel"><div class="ptitle"><h2>Needs attention</h2></div>
-    ${[...overdue.map(j=>`<div class="row click" data-act="open-job" data-id="${j.id}">${chip("Overdue","bad")}<div class="grow">${esc(j.name)} <span class="small muted">due ${fmtDate(j.due_on)}</span></div></div>`),
+    ${[...(isAdmin()?all.filter(i=>i.removal_requested_at).map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${chip("Removal requested","warn")}${tagHTML(i)}<div class="grow">${esc(i.name)} <span class="small muted">by ${esc(G.personName(i.removal_requested_by)||"crew")}${i.removal_reason?" · "+esc(i.removal_reason):""}</span></div></div>`):[]),
+      ...overdue.map(j=>`<div class="row click" data-act="open-job" data-id="${j.id}">${chip("Overdue","bad")}<div class="grow">${esc(j.name)} <span class="small muted">due ${fmtDate(j.due_on)}</span></div></div>`),
       ...clashes.map(x=>`<div class="row click" data-act="open-job" data-id="${x.j.id}">${chip("Clash","warn")}<div class="grow">${esc(x.j.name)} <span class="small muted">${x.n} item${x.n>1?"s":""} not available</span></div></div>`),
       ...lost.map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${chip("Missing","bad")}${tagHTML(i)}<div class="grow">${esc(i.name)}</div></div>`),
       ...repair.map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${chip("In repair","warn")}${tagHTML(i)}<div class="grow">${esc(i.name)}</div></div>`),
@@ -220,7 +232,7 @@ function pullView(j){
       <span class="small muted">Scanning an item already on the sheet ticks it. Anything else is added. Scanning a case adds the items that live in it, and each of those still needs its own scan.</span></div></div>
   ${ls.length?`<div class="panel" style="margin-top:14px">${[...groups.keys()].sort().map(k=>{const g=groups.get(k);
     return `<div class="loc"><span>${esc(k.slice(2))}</span><span class="muted" style="margin-left:auto">${g.filter(l=>l.state!=="planned").length}/${g.length}</span></div>${g.sort((a,b)=>G.byTag(a.it,b.it)).map(l=>pullLine(j,l)).join("")}`;}).join("")}</div>
-   <div class="footer"><div class="grow"><div class="small"><b>${sm.pulled}</b> of ${sm.going.length} pulled${sm.ls.length-sm.going.length?` · ${sm.ls.length-sm.going.length} left behind`:""} · ${money(sm.value)} going out</div>
+   <div class="footer"><div class="grow"><div class="small"><b>${sm.pulled}</b> of ${sm.going.length} pulled${sm.ls.length-sm.going.length?` · ${sm.ls.length-sm.going.length} left behind`:""}${showFin()?` · ${money(sm.value)} going out`:""}</div>
      <div class="bar ${sm.pulled===sm.going.length&&sm.going.length?"ok":""}"><i style="width:${sm.going.length?sm.pulled/sm.going.length*100:0}%"></i></div>
      <div class="small ${canGo?"":"muted"}">${esc(why)}</div>
      ${sm.critLeft?`<label class="chk small"><input type="checkbox" data-act="ack" data-id="${j.id}" ${ack?"checked":""}> I'm leaving ${sm.critLeft} critical item${sm.critLeft>1?"s":""} behind on purpose</label>`:""}</div>
@@ -280,7 +292,7 @@ function studioView(j){
   return `<div class="panel pad stack">${scanBarHTML("scan-studio","Scan each item back onto the shelf")}
     <div class="small muted">Scan a case first to see what's packed in it, then scan each item as you unpack. Label won't scan? Tick the box next to the item instead. Whoever checks gear in is logged; the job stays with ${esc(G.personName(j.responsible_id)||"the responsible person")}.</div></div>
   <div class="panel" style="margin-top:14px">${order.map(k=>{const arr=g.get(k);return `<div class="loc"><span>${esc(title(k))}</span><span class="muted" style="margin-left:auto">${arr.filter(l=>l.back_at).length}/${arr.length}</span></div>${arr.sort((a,b)=>G.byTag(a.it,b.it)).map(l=>studioLine(j,l)).join("")}`;}).join("")}</div>
-  <div class="footer"><div class="grow"><div class="small"><b>${sm.done.length}</b> of ${sm.ls.length} checked in${sm.damaged.length?` · ${sm.damaged.length} damaged`:""}${sm.missing.length?` · ${sm.missing.length} missing (${money(G.sum(sm.missing,l=>G.repl(G.item(l.item_id))))})`:""}</div>
+  <div class="footer"><div class="grow"><div class="small"><b>${sm.done.length}</b> of ${sm.ls.length} checked in${sm.damaged.length?` · ${sm.damaged.length} damaged`:""}${sm.missing.length?` · ${sm.missing.length} missing${showFin()?` (${money(G.sum(sm.missing,l=>G.repl(G.item(l.item_id))))})`:""}`:""}</div>
     <div class="bar ${sm.left.length?"":"ok"}"><i style="width:${sm.ls.length?sm.done.length/sm.ls.length*100:0}%"></i></div>
     <div class="small muted">${sm.left.length?`${sm.left.length} still to check in. Items go back into stock as you scan them.`:"Every item is accounted for."}</div></div>
     <button class="btn primary big" data-write data-act="close-job" data-id="${j.id}" ${sm.left.length?"disabled":""}>Close job</button></div>`;}
@@ -288,11 +300,11 @@ function studioLine(j,l){const i=l.it;const back=!!l.back_at;const st=l.state;co
   return `<div class="line ${back&&st==="returned"?"done":(st==="damaged"||st==="missing")?"prob":""}">
     <button class="tick" data-write data-act="studio-back" data-id="${l.id}" aria-pressed="${back}" aria-label="${back?"Checked in":"Mark as checked in"}: ${esc(i.name)}" title="Tick if you can't scan the label">${CHECK}</button>
     ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}${st==="damaged"?chip("Damaged","warn"):""}${st==="missing"?chip(conf?"Missing":"Missing at wrap","bad"):""}</div>
-      <div class="small muted">${back?"Back "+fmtWhen(l.back_at)+(l.back_by?" · "+esc(G.personName(l.back_by)):""):esc([i.room,i.shelf].filter(Boolean).join(" · ")||"")}${l.note?" · "+esc(l.note):""}${st==="missing"?" · replace for "+money(G.repl(i)):""}</div></div>
+      <div class="small muted">${back?"Back "+fmtWhen(l.back_at)+(l.back_by?" · "+esc(G.personName(l.back_by)):""):esc([i.room,i.shelf].filter(Boolean).join(" · ")||"")}${l.note?" · "+esc(l.note):""}${st==="missing"&&showFin()?" · replace for "+money(G.repl(i)):""}</div></div>
     <div class="acts" data-write>${back||conf?`<button class="btn small" data-act="studio-undo" data-id="${l.id}">Undo</button>`:
       `<button class="btn small" data-act="studio-dmg" data-id="${l.id}">Damaged</button><button class="btn small danger" data-act="studio-miss" data-id="${l.id}">Missing</button>`}</div></div>`;}
 function doneView(j){const ls=G.linesOf(j.id).filter(l=>l.state!=="left");const miss=ls.filter(l=>l.state==="missing"),dmg=ls.filter(l=>l.state==="damaged");
-  return `<div class="panel"><div class="ptitle"><h2>${j.status==="cancelled"?"Cancelled":"Closed "+fmtDate(j.closed_at)}</h2><span class="small muted">${ls.length} items${miss.length?` · ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} lost`:""}</span></div>
+  return `<div class="panel"><div class="ptitle"><h2>${j.status==="cancelled"?"Cancelled":"Closed "+fmtDate(j.closed_at)}</h2><span class="small muted">${ls.length} items${miss.length?(showFin()?` · ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} lost`:` · ${miss.length} lost`):""}</span></div>
     ${ls.map(l=>{const i=G.item(l.item_id);if(!i)return"";return `<div class="row click" data-act="item" data-id="${i.id}">${tagHTML(i)}<div class="grow">${esc(i.name)}<div class="small muted">${l.out_by?"Out: "+esc(G.personName(l.out_by))+" · ":""}${l.wrap_by?"Wrap: "+esc(G.personName(l.wrap_by))+" · ":""}${l.back_by?"Back: "+esc(G.personName(l.back_by)):""}</div></div>${chip(l.state==="returned"?"Returned":l.state==="damaged"?"Damaged":l.state==="missing"?"Missing":l.state,l.state==="returned"?"ok":l.state==="damaged"?"warn":"bad")}</div>`;}).join("")||`<div class="empty">${S.online?"Loading…":"Connect to load this job's items."}</div>`}</div>`;}
 
 /* ---------- gear ---------- */
@@ -302,15 +314,16 @@ function vGear(){
     G.matches([i.tag,i.name,i.brand,i.model,i.serial,i.room,i.shelf,i.category],q)).sort(G.byTag);
   const live=G.items().filter(i=>i.status!=="retired");
   return `<div class="head"><div class="sp"><span class="eyebrow">Gear · ${live.length} items</span><h1>Everything in the cage</h1></div>
-    <button class="btn" data-act="export">Export</button><button class="btn" data-write data-act="import">Import</button><button class="btn primary" data-write data-act="add-item">Add gear</button></div>
-  <div class="kpis"><div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">What you paid</span></div>
+    ${isAdmin()?`<button class="btn" data-act="export">Export</button><button class="btn" data-write data-act="import">Import</button>`:""}<button class="btn primary" data-write data-act="add-item">Add gear</button></div>
+  ${showFin()?`<div class="kpis"><div class="kpi"><span class="eyebrow">Invested</span><span class="v">${kpiMoney(G.sum(live,G.buy))}</span><span class="s">What you paid</span></div>
     <div class="kpi hero"><span class="eyebrow">Replacement value</span><span class="v">${kpiMoney(G.sum(live.filter(i=>i.status!=="lost"),G.repl))}</span><span class="s">To rebuy today</span></div>
-    <div class="kpi"><span class="eyebrow">Showing</span><span class="v">${rows.length}</span><span class="s">${money(G.sum(rows,G.repl))}</span></div></div>
+    <div class="kpi"><span class="eyebrow">Showing</span><span class="v">${rows.length}</span><span class="s">${money(G.sum(rows,G.repl))}</span></div></div>`
+  :`<div class="kpis"><div class="kpi"><span class="eyebrow">In the cage</span><span class="v">${live.length}</span><span class="s">items</span></div><div class="kpi"><span class="eyebrow">Out now</span><span class="v">${live.filter(i=>i.status==="out").length}</span><span class="s">on jobs</span></div><div class="kpi"><span class="eyebrow">Showing</span><span class="v">${rows.length}</span><span class="s">items</span></div></div>`}
   <div class="toolbar"><input class="input" id="gear-q" data-keep placeholder="Search tag, name, serial, shelf" value="${esc(q)}" aria-label="Search gear">
     <select class="input" data-ui="gearCat" aria-label="Category" style="flex:0 1 170px"><option value="">All categories</option><option value="__cases" ${UI.gearCat==="__cases"?"selected":""}>Cases only</option>${G.CATS.map(c=>`<option ${UI.gearCat===c[0]?"selected":""}>${c[0]}</option>`).join("")}</select>
     <select class="input" data-ui="gearStatus" aria-label="Status" style="flex:0 1 150px"><option value="">Any status</option>${Object.entries(G.STATUS).map(([k,v])=>`<option value="${k}" ${UI.gearStatus===k?"selected":""}>${v[0]}</option>`).join("")}<option value="__nophoto" ${UI.gearStatus==="__nophoto"?"selected":""}>No photo yet (${G.items().filter(i=>!i.photo_path).length})</option></select></div>
   <div class="panel">${rows.length?rows.slice(0,400).map(i=>{const w=G.whereIs(i);return `<div class="row click" data-act="item" data-id="${i.id}">${thumbHTML(i,true)}<div class="grow" style="display:grid;gap:2px"><div class="t" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}</div>
-      <div class="small muted">${esc(w.text)}</div></div><div style="display:grid;justify-items:end;gap:3px">${statusChip(i.status)}<span class="small num muted">${money(G.repl(i))}</span></div></div>`;}).join("")
+      <div class="small muted">${esc(w.text)}</div></div><div style="display:grid;justify-items:end;gap:3px">${statusChip(i.status)}${showFin()?`<span class="small num muted">${money(G.repl(i))}</span>`:""}</div></div>`;}).join("")
     :`<div class="empty">${G.items().length?"Nothing matches.":"No gear yet."}</div>`}</div>`;}
 let histCache={};
 function vItem(){
@@ -328,11 +341,12 @@ function vItem(){
   <div class="photo-row"><div class="photo-big">${i.photo_path?`<img src="${esc(photoUrl(i,false))}" alt="Photo of ${esc(i.name)}" data-act="photo" data-id="${i.id}">`:(canWrite()?`<button type="button" class="photo-empty add" data-act="photo-add" data-id="${i.id}">${IC.cam}<span><b>Tap to add a photo</b></span><span class="small">Take one or choose from your library</span></button>`:`<div class="photo-empty">${IC.cam}<span>No photo yet</span></div>`)}
       <div class="photo-acts" data-write>${i.photo_path?`<button class="btn small" data-act="photo-add" data-id="${i.id}">Replace photo</button>`:""}${i.photo_path?`<button class="btn small danger" data-act="photo-rm" data-id="${i.id}" data-confirm="Remove photo?">Remove</button>`:""}</div></div>
     <div class="photo-qr"><div class="qr">${window.qrcode?window.GCLabels.qrSVG("GC:"+i.tag):""}</div><span class="tag ${i.is_case?"case":""}">${esc(i.tag)}</span><span class="small muted">Scan to find this item</span></div></div>
+  ${i.removal_requested_at?`<div class="banner"><div class="grow"><b>Removal requested</b> by ${esc(G.personName(i.removal_requested_by)||"crew")} · ${fmtWhen(i.removal_requested_at)}${i.removal_reason?`<br><span class="small">${esc(i.removal_reason)}</span>`:""}</div>${isAdmin()?`<button class="btn small danger" data-act="del-item" data-id="${i.id}" data-confirm="Delete for good?">Approve and delete</button><button class="btn small" data-act="removal-keep" data-id="${i.id}">Keep item</button>`:`<button class="btn small" data-write data-act="removal-keep" data-id="${i.id}">Withdraw request</button>`}</div>`:""}
   <div class="where">${chip("Where",w.kind)}<b>${esc(w.text)}</b></div>
-  ${i.is_case?`<div class="grid2"><div class="panel"><div class="ptitle"><h2>Lives in this case</h2><span class="small muted">Fixed contents</span></div>${list(G.caseContents(i.id))||`<div class="empty">No fixed contents. Set an item's home case to this case to add it.</div>`}</div>
+  ${i.is_case?`<div class="grid2"><div class="panel"><div class="ptitle"><h2>Lives in this case</h2>${isAdmin()?`<button class="btn small" data-write data-act="case-contents" data-id="${i.id}">Edit</button>`:`<span class="small muted">Fixed contents</span>`}</div>${list(G.caseContents(i.id))||`<div class="empty">No fixed contents.${isAdmin()?" Tap Edit to choose what lives in this case.":""}</div>`}</div>
     <div class="panel"><div class="ptitle"><h2>Packed in it now</h2></div>${list(G.packedIn(i.id))||`<div class="empty">Empty.</div>`}</div></div>`:""}
   <div class="panel pad"><dl class="facts">${[["Brand and model",[i.brand,i.model].filter(Boolean).join(" ")],["Serial",i.serial],["Shelf",[i.room,i.shelf].filter(Boolean).join(" · ")],["Home case",home?home.tag+" "+home.name:""],
-    ["Purchased",fmtDate(i.purchase_date)],["Supplier",i.supplier],["Purchase cost",moneyIn(i.purchase_cost,i.cost_currency)],["Replacement cost",money(G.repl(i))],["Service every",G.num(i.service_days)?i.service_days+" days":""],["Last serviced",fmtDate(i.last_serviced)]]
+    ["Purchased",fmtDate(i.purchase_date)],["Supplier",i.supplier],...(showFin()?[["Owner",G.fin(i).owner||""],["Purchase cost",moneyIn(G.fin(i).purchase_cost,G.fin(i).cost_currency)],["Replacement cost",money(G.repl(i))]]:[]),["Service every",G.num(i.service_days)?i.service_days+" days":""],["Last serviced",fmtDate(i.last_serviced)]]
     .map(f=>`<div><dt>${f[0]}</dt><dd>${esc(f[1]||"—")}</dd></div>`).join("")}</dl>${i.notes?`<p style="margin:12px 0 0">${esc(i.notes)}</p>`:""}</div>
   ${comps.length?`<div class="panel"><div class="ptitle"><h2>Always goes out with</h2></div>${list(comps)}</div>`:""}
   ${kits.length?`<div class="panel pad"><span class="eyebrow">In kits</span><div>${kits.map(k=>esc(k.name)).join(", ")}</div></div>`:""}
@@ -340,7 +354,7 @@ function vItem(){
     ${recs.map(r=>`<div class="row click" data-act="edit-maint" data-id="${r.id}"><div class="grow">${fmtDate(r.date)} · ${esc(r.type)}<div class="small muted">${esc(r.description)}</div></div>${r.status==="open"?chip("Open","warn"):""}<span class="num small">${money(G.mcost(r))}</span></div>`).join("")||`<div class="empty">Nothing logged.</div>`}</div>
   <div class="panel"><div class="ptitle"><h2>History</h2></div>${hist.loading?`<div class="empty">Loading…</div>`:hist.rows.slice(0,40).map(e=>{const j=e.job_id&&S.jobs.get(e.job_id);const c=e.case_id&&G.item(e.case_id);
     return `<div class="row"><div class="grow"><b style="text-transform:capitalize">${esc(e.action)}</b>${j?" · "+esc(j.name):""}${c?" · in "+esc(c.tag):""}${e.note?" · "+esc(e.note):""}<div class="small muted">${fmtWhen(e.at)}${e.by?" · "+esc(G.personName(e.by)):""}</div></div></div>`;}).join("")||`<div class="empty">No scans yet.</div>`}</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap" data-write><button class="btn" data-act="dup-item" data-id="${i.id}">Duplicate</button>${isAdmin()?`<button class="btn danger" data-act="del-item" data-id="${i.id}" data-confirm="Delete for good?">Delete</button>`:""}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap" data-write><button class="btn" data-act="dup-item" data-id="${i.id}">Duplicate</button>${isAdmin()?`<button class="btn danger" data-act="del-item" data-id="${i.id}" data-confirm="Delete for good?">Delete</button>`:(i.removal_requested_at||!(S.mode==="demo"||S.hasFinance)?"":`<button class="btn danger" data-act="removal-request" data-id="${i.id}">Request removal</button>`)}</div>
   </div>`;}
 
 /* ---------- kits ---------- */
@@ -352,7 +366,7 @@ function vKits(){const kits=[...S.kits.values()].sort((a,b)=>a.name.localeCompar
       ${kitStrip(k)}
       ${k.description?`<div class="small muted">${esc(k.description)}</div>`:""}
       <div style="display:flex;gap:6px;flex-wrap:wrap">${bad.length?chip(bad.length+" unavailable","warn"):chip("Ready","ok")}${chip(its.length+" items"+(inCases?` + ${inCases} in cases`:""))}</div>
-      <div class="small">Replacement value <b class="num">${money(G.sum(its,G.repl)+G.sum(its.filter(i=>i.is_case),c=>G.sum(G.caseContents(c.id),G.repl)))}</b></div>
+      ${showFin()?`<div class="small">Replacement value <b class="num">${money(G.sum(its,G.repl)+G.sum(its.filter(i=>i.is_case),c=>G.sum(G.caseContents(c.id),G.repl)))}</b></div>`:""}
       <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-act="kit-gallery" data-id="${k.id}" data-idx="0">Photos (${(k.photos||[]).length}/${St.KIT_PHOTO_MAX})</button><button class="btn small" data-write data-act="edit-kit" data-id="${k.id}">Edit</button><button class="btn small primary" data-write data-act="kit-job" data-id="${k.id}">Start a job</button></div></div>`;}).join("")}</div>`
   :`<div class="panel empty">Kits are gear that travels together, like an A-camera build. Add cases to a kit and everything that lives in them comes along.</div>`}`;}
 
@@ -438,6 +452,7 @@ function vMore(){const link=(h,t,s)=>`<a class="row click" href="#${h}" style="t
 function vSettings(){const n=St.pending();
   return `<div class="head"><div class="sp"><span class="eyebrow">Settings</span><h1>Settings</h1></div></div>
   <div class="stack">
+  ${realAdmin()?`<div class="panel pad stack"><h2>Admin view</h2><div>Costs, ownership, spreadsheet import and export, deleting gear and People are only shown to admins. Switch to crew view to check exactly what crew see.</div><div><button class="btn" data-act="view-as-crew" data-v="${UI.viewAsCrew?"off":"on"}">${UI.viewAsCrew?"Back to admin view":"View as crew"}</button></div></div>`:""}
   <form class="panel pad stack" data-form="me"><h2>You</h2><label class="f">Your name, as the crew sees it<input class="input" name="name" value="${esc(S.me&&S.me.name||"")}"></label><div><button class="btn primary">Save</button></div></form>
   ${isAdmin()?`<form class="panel pad stack" data-form="studio"><h2>Studio</h2><div class="fg"><label class="f">Studio name<input class="input" name="studio" value="${esc(S.settings.studio||"")}"></label>
     <label class="f">Show prices in<select class="input" name="currency"><option value="LKR" ${G.dispCur()==="LKR"?"selected":""}>Sri Lankan rupees (LKR)</option><option value="USD" ${G.dispCur()==="USD"?"selected":""}>US dollars (USD)</option></select><span class="hint">Each item keeps the price you paid in its own currency. Totals are converted with the rate below.</span></label></div>
@@ -448,7 +463,7 @@ function vSettings(){const n=St.pending();
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary">Save</button><button type="button" class="btn" data-act="fetch-rate">Get today's market rate</button></div></form>`:""}
   <div class="panel pad stack"><h2>Sync</h2><div>${S.mode==="demo"?"Demo mode: everything stays on this device.":`${S.online?"Online":"Offline"} · ${n?`${n} change${n>1?"s":""} waiting to sync`:"all changes synced"}${S.lastSync?" · last synced "+fmtWhen(S.lastSync):""}`}</div>
     ${S.failed.length?`<div class="banner bad"><div class="grow">${S.failed.length} change${S.failed.length>1?"s were":" was"} refused by the server: ${esc(S.failed.slice(-3).map(f=>f.message).join("; "))}</div><button class="btn small" data-act="clear-failed">Dismiss</button></div>`:""}
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${S.mode!=="demo"?`<button class="btn" data-act="sync">Sync now</button>`:""}<button class="btn" data-act="export">Export gear as CSV</button></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${S.mode!=="demo"?`<button class="btn" data-act="sync">Sync now</button>`:""}${isAdmin()?`<button class="btn" data-act="export">Export gear as CSV</button>`:""}</div></div>
   ${G.items().some(i=>i.example)&&isAdmin()?`<div class="panel pad stack"><h2>Example data</h2><div>Removes every item, kit, job and record marked as an example. Your own gear stays.</div><div><button class="btn danger" data-act="rm-examples" data-confirm="Remove all examples?">Remove example data</button></div></div>`:""}
   ${S.mode==="demo"?`<div class="panel pad stack"><h2>Demo</h2><div><button class="btn danger" data-act="reset-demo" data-confirm="Reset the demo?">Reset demo data</button></div></div>`:
     `<div><button class="btn" data-act="signout">Sign out</button></div>`}</div>`;}
@@ -477,7 +492,7 @@ function jobForm(id,opts){opts=opts||{};const src=opts.fromJob&&S.jobs.get(opts.
     <label class="f">Notes<input class="input" name="notes" value="${esc(j.notes||"")}" placeholder="Location, call time, anything to remember"></label><div class="err small" id="f-err" style="color:var(--bad)"></div></div>
     <div class="mf">${id&&j.status==="booked"?`<button type="button" class="btn danger" data-act="cancel-job" data-id="${id}" data-confirm="Cancel this job?">Cancel job</button><span style="flex:1"></span>`:""}
       <button type="button" class="btn" data-act="close-modal">Close</button><button class="btn primary">${id?"Save":"Create job"}</button></div></form>`);}
-function itemForm(id,base){const i=id?G.item(id):Object.assign({category:"Camera",status:"available"},base||{});const isNew=!id;M.kind="item";M.id=id||null;M.picker={ids:(i.companions||[]).slice(),q:"",exclude:id};
+function itemForm(id,base){const i=id?G.fin(G.item(id)):Object.assign({category:"Camera",status:"available"},base||{});const isNew=!id;M.kind="item";M.id=id||null;M.picker={ids:(i.companions||[]).slice(),q:"",exclude:id};
   const rooms=[...new Set(G.items().map(x=>x.room).filter(Boolean))],shelves=[...new Set(G.items().map(x=>x.shelf).filter(Boolean))];
   const cases=G.items().filter(x=>x.is_case&&x.id!==id).sort(G.byTag);
   openModal(`${mh(isNew?"Add gear":"Edit "+esc(i.tag))}<form data-form="item" autocomplete="off"><div class="mb">
@@ -490,9 +505,10 @@ function itemForm(id,base){const i=id?G.item(id):Object.assign({category:"Camera
     <datalist id="dl-rooms">${rooms.map(r=>`<option value="${esc(r)}">`).join("")}</datalist><datalist id="dl-shelves">${shelves.map(r=>`<option value="${esc(r)}">`).join("")}</datalist>
     <div class="fg"><label class="f">Brand<input class="input" name="brand" value="${esc(i.brand)}"></label><label class="f">Model<input class="input" name="model" value="${esc(i.model)}"></label><label class="f">Serial number<input class="input" name="serial" value="${esc(i.serial)}"></label></div>
     <label class="chk"><input type="checkbox" name="critical" ${i.critical?"checked":""}><span><b>Critical or easy to forget</b><br><span class="hint">Small parts and cables a shoot can't run without. Flagged on every pull sheet and check-in.</span></span></label>
-    <div class="fg"><label class="f">Prices in<select class="input" name="cost_currency"><option value="LKR" ${(i.cost_currency||G.dispCur())==="LKR"?"selected":""}>Rupees (LKR)</option><option value="USD" ${(i.cost_currency||G.dispCur())==="USD"?"selected":""}>US dollars (USD)</option></select><span class="hint">The currency you paid in</span></label>
-      <label class="f">Purchase cost<input class="input" name="purchase_cost" type="number" step="0.01" min="0" value="${esc(i.purchase_cost)}"></label><label class="f">Purchase date<input class="input" name="purchase_date" type="date" value="${esc(i.purchase_date)}"></label>
-      <label class="f">Replacement cost<input class="input" name="replacement_cost" type="number" step="0.01" min="0" value="${esc(i.replacement_cost)}"></label><label class="f">Supplier<input class="input" name="supplier" value="${esc(i.supplier)}"></label></div>
+    <div class="fg">${showFin()?`<label class="f">Prices in<select class="input" name="cost_currency"><option value="LKR" ${(i.cost_currency||G.dispCur())==="LKR"?"selected":""}>Rupees (LKR)</option><option value="USD" ${(i.cost_currency||G.dispCur())==="USD"?"selected":""}>US dollars (USD)</option></select><span class="hint">The currency you paid in</span></label>
+      <label class="f">Purchase cost<input class="input" name="purchase_cost" type="number" step="0.01" min="0" value="${esc(i.purchase_cost)}"></label>`:""}<label class="f">Purchase date<input class="input" name="purchase_date" type="date" value="${esc(i.purchase_date)}"></label>
+      ${showFin()?`<label class="f">Replacement cost<input class="input" name="replacement_cost" type="number" step="0.01" min="0" value="${esc(i.replacement_cost)}"></label>`:""}<label class="f">Supplier<input class="input" name="supplier" value="${esc(i.supplier)}"></label></div>
+    ${showFin()?`<div class="fg"><label class="f">Owner<input class="input" name="owner" list="dl-owners" value="${esc(i.owner||"")}" placeholder="e.g. KPPL"><span class="hint">Who owns this item. Only admins see this.</span></label></div><datalist id="dl-owners">${G.owners().map(o=>`<option value="${esc(o)}">`).join("")}</datalist>`:""}
     <div class="fg"><label class="f">Service every (days)<input class="input" name="service_days" type="number" min="0" value="${esc(i.service_days)}"></label><label class="f">Last serviced<input class="input" name="last_serviced" type="date" value="${esc(i.last_serviced)}"></label>
       ${isNew?`<label class="f">How many identical units?<input class="input" name="copies" type="number" min="1" max="50" value="1"><span class="hint">Each gets its own tag</span></label>`:`<label class="f">Status<select class="input" name="status">${Object.entries(G.STATUS).map(([k,v])=>`<option value="${k}" ${k===i.status?"selected":""}>${v[0]}</option>`).join("")}</select></label>`}</div>
     <div style="display:grid;gap:6px"><span class="eyebrow">Always goes out with</span><span class="hint">Cables, plates and chargers this item needs. They're added to the pull sheet automatically.</span><div id="picker">${pickerHTML()}</div></div>
@@ -501,19 +517,24 @@ function itemForm(id,base){const i=id?G.item(id):Object.assign({category:"Camera
 function pickerHTML(){const p=M.picker;const picked=p.ids.map(G.item).filter(Boolean);const res=p.q?G.searchItems(p.q,8).filter(i=>i.id!==p.exclude&&!p.ids.includes(i.id)):[];
   return `${picked.length?`<div class="panel">${picked.map(i=>`<div class="row">${tagHTML(i)}<div class="grow">${esc(i.name)}</div><button type="button" class="btn small" data-act="pick-rm" data-id="${i.id}">Remove</button></div>`).join("")}</div>`:""}
     <div class="scanbar"><input class="input" id="pick-q" placeholder="Search gear to add" value="${esc(p.q)}" aria-label="Search gear to add" style="font-size:15px;border-width:1px">
-    ${res.length?`<div class="sugg">${res.map(i=>`<button type="button" data-act="pick-add" data-id="${i.id}">${tagHTML(i)}<span>${esc(i.name)}</span></button>`).join("")}</div>`:""}</div>`;}
+    ${res.length?`<div class="sugg">${res.map(i=>`<button type="button" data-act="pick-add" data-id="${i.id}">${tagHTML(i)}<span>${esc(i.name)}</span>${M.kind==="case"&&i.home_case_id&&i.home_case_id!==M.id&&G.item(i.home_case_id)?`<span class="small muted">moves from ${esc(G.item(i.home_case_id).tag)}</span>`:""}</button>`).join("")}</div>`:""}</div>`;}
 function rerenderPicker(){const el=$("#picker");if(!el)return;const had=document.activeElement&&document.activeElement.id==="pick-q";el.innerHTML=pickerHTML();if(had){const i=$("#pick-q");i.focus();i.setSelectionRange(i.value.length,i.value.length);}}
 function submitItem(f){const fd=new FormData(f);const g=k=>String(fd.get(k)??"").trim();const n=k=>g(k)===""?null:Number(g(k));
   const d={name:g("name"),category:g("category"),tag:g("tag").toUpperCase(),brand:g("brand"),model:g("model"),serial:g("serial"),room:g("room"),shelf:g("shelf"),is_case:fd.get("is_case")==="on",home_case_id:g("home_case_id")||null,
-    critical:fd.get("critical")==="on",cost_currency:g("cost_currency")==="USD"?"USD":"LKR",purchase_cost:n("purchase_cost"),purchase_date:g("purchase_date")||null,replacement_cost:n("replacement_cost"),supplier:g("supplier"),service_days:n("service_days"),last_serviced:g("last_serviced")||null,notes:g("notes"),companions:M.picker.ids.slice()};
+    critical:fd.get("critical")==="on",purchase_date:g("purchase_date")||null,supplier:g("supplier"),service_days:n("service_days"),last_serviced:g("last_serviced")||null,notes:g("notes"),companions:M.picker.ids.slice()};
   const err=$("#f-err");if(!d.name){err.textContent="Give the item a name.";return;}if(!d.tag){err.textContent="Give the item a tag.";return;}
+  // Costs and owner: admins only. With database update 4 they go to the admin-only table; before it (or in demo mode) they stay on the item.
+  const finance=showFin()?{cost_currency:g("cost_currency")==="USD"?"USD":"LKR",purchase_cost:n("purchase_cost"),replacement_cost:n("replacement_cost"),owner:g("owner")}:null;
+  const toFinTable=finance&&S.mode==="live"&&S.hasFinance;
+  if(finance&&!toFinTable){const f=Object.assign({},finance);if(S.mode==="live")delete f.owner;Object.assign(d,f);}
+  const saveFin=itemId=>{if(toFinTable)St.insert("item_finance",Object.assign({id:itemId},finance));};
   if(M.id){if(G.items().some(i=>i.id!==M.id&&String(i.tag).toUpperCase()===d.tag)){err.textContent=`Tag ${d.tag} is already used.`;return;}
     const old=G.item(M.id);d.status=g("status")||old.status;if(d.home_case_id!==old.home_case_id&&old.status==="available")d.in_case_id=d.home_case_id;
-    St.patch("items",M.id,d);St.log("edited",{item_id:M.id});toast(`Saved ${d.tag}`,"ok");closeModal();return;}
+    St.patch("items",M.id,d);saveFin(M.id);St.log("edited",{item_id:M.id});toast(`Saved ${d.tag}`,"ok");closeModal();return;}
   const copies=Math.max(1,Math.min(50,Number(g("copies"))||1));const m=d.tag.match(/^(.*?)(\d+)$/);const tags=[];
   for(let c=0;c<copies;c++)tags.push(c&&m?m[1]+String(Number(m[2])+c).padStart(m[2].length,"0"):c?d.tag+"-"+(c+1):d.tag);
   const clash=tags.find(t=>G.items().some(i=>String(i.tag).toUpperCase()===t));if(clash){err.textContent=`Tag ${clash} is already used.`;return;}
-  tags.forEach((tag,ix)=>{const r=St.insert("items",Object.assign({},d,{tag,serial:ix?"":d.serial,status:"available",in_case_id:d.home_case_id}));St.log("created",{item_id:r.id});});
+  tags.forEach((tag,ix)=>{const r=St.insert("items",Object.assign({},d,{tag,serial:ix?"":d.serial,status:"available",in_case_id:d.home_case_id}));saveFin(r.id);St.log("created",{item_id:r.id});});
   toast(copies>1?`Added ${copies} × ${d.name}`:`Added ${d.tag}`,"ok");closeModal();}
 function kitForm(id,base){const k=id?S.kits.get(id):Object.assign({name:"",tag:G.nextKitTag(),description:"",item_ids:[]},base||{});M.kind="kit";M.id=id||null;M.picker={ids:(k.item_ids||[]).slice(),q:""};
   openModal(`${mh(id?"Edit kit":"New kit")}<form data-form="kit" autocomplete="off"><div class="mb">
@@ -712,15 +733,19 @@ document.addEventListener("click",e=>{
     case"studio-undo":{const l=lineById(id);if(l&&job)G.undoCheckIn(job,l);break;}
     case"studio-dmg":noteForm("What's damaged?","It goes out of service and a repair record opens in Maintenance.","studio-dmg",{id});return;
     case"studio-miss":{const l=lineById(id);if(l&&job)G.checkInLine(job,l,"missing");break;}
-    case"close-job":if(job&&G.closeJob(job)){const miss=G.linesOf(job.id).filter(l=>l.state==="missing");toast(miss.length?`Closed. ${miss.length} missing, ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} to replace.`:"Closed. Everything came back.",miss.length?"bad":"ok");}break;
+    case"close-job":if(job&&G.closeJob(job)){const miss=G.linesOf(job.id).filter(l=>l.state==="missing");toast(miss.length?(showFin()?`Closed. ${miss.length} missing, ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} to replace.`:`Closed. ${miss.length} missing.`):"Closed. Everything came back.",miss.length?"bad":"ok");}break;
     case"add-item":itemForm();return;
     case"edit-item":itemForm(id);return;
-    case"dup-item":{const s=G.item(id);const b=Object.assign({},s);["id","tag","serial","example","created_at","updated_at","in_case_id","status"].forEach(k=>delete b[k]);b.tag=G.nextTag(s.category);itemForm(null,b);return;}
+    case"dup-item":{const s=showFin()?G.fin(G.item(id)):G.item(id);const b=Object.assign({},s);["id","tag","serial","example","created_at","updated_at","in_case_id","status"].forEach(k=>delete b[k]);b.tag=G.nextTag(s.category);itemForm(null,b);return;}
     case"del-item":{St.remove("items",id);[...S.kits.values()].filter(k=>(k.item_ids||[]).includes(id)).forEach(k=>St.patch("kits",k.id,{item_ids:k.item_ids.filter(x=>x!==id)}));go("gear");toast("Deleted");return;}
     case"print-one":{const i=G.item(id);if(i){UI.labelSel=new Set([id]);if(i.is_case)UI.labelLayout="case";go("labels");}return;}
     case"add-kit":kitForm();return;
     case"edit-kit":kitForm(id);return;
     case"del-kit":St.remove("kits",id);closeModal();toast("Kit deleted");break;
+    case"case-contents":{if(!isAdmin())return;const c=G.item(id);if(!c)return;M.kind="case";M.id=id;M.picker={ids:G.caseContents(id).map(x=>x.id),q:"",exclude:id};
+      openModal(`${mh("What lives in "+esc(c.tag))}<form data-form="case-contents" autocomplete="off"><div class="mb"><div>${esc(c.name)}. Items here are its fixed contents: scanning the case on a pull sheet adds them, and packing them anywhere else at wrap is flagged.</div>
+        <div style="display:grid;gap:6px"><span class="eyebrow">Contents</span><span class="hint">Search by tag or name, or scan a label into the box. Adding an item that lives in another case moves it here.</span><div id="picker">${pickerHTML()}</div></div></div>
+        <div class="mf"><button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save contents</button></div></form>`);return;}
     case"pick-add":M.picker.ids.push(id);M.picker.q="";rerenderPicker();return;
     case"pick-rm":M.picker.ids=M.picker.ids.filter(x=>x!==id);rerenderPicker();return;
     case"add-maint":closeModal();maintForm(null,t.dataset.item,t.dataset.type);return;
@@ -741,18 +766,21 @@ document.addEventListener("click",e=>{
     case"kit-photo-add":pickImage(f=>addKitPhoto(id,f));return;
     case"kit-photo-rm":{const k=S.kits.get(id);if(!k)return;const ix=+t.dataset.idx||0;St.removeKitPhoto(k,ix).then(r=>{toast(r.ok?"Photo removed":"Couldn't remove the photo: "+r.message,r.ok?"ok":"bad");if(r.ok)kitGallery(id,Math.max(0,ix-1));});return;}
     case"photo-rm":{St.removePhoto(G.item(id)).then(r=>toast(r.ok?"Photo removed":"Couldn't remove the photo: "+r.message,r.ok?"ok":"bad"));return;}
-    case"export":download(`gear-${G.today()}.csv`,CSV.toCSV(CSV.exportRows()));return;
+    case"export":if(!isAdmin())return;download(`gear-${G.today()}.csv`,CSV.toCSV(CSV.exportRows()));return;
     case"fetch-rate":{t.disabled=true;fetch("https://open.er-api.com/v6/latest/USD").then(r=>r.json()).then(j=>{const v=j&&j.rates&&j.rates.LKR;if(!v)throw new Error("no rate");
         $("#usd-rate").value=Math.round(v*100)/100;$("#rate-date").value=G.today();$("#rate-source").value="Market rate (open.er-api.com)";toast(`1 USD = ${Math.round(v*100)/100} LKR. Press Save to use it.`,"ok");})
       .catch(()=>toast("Couldn't fetch a rate. Enter the CBSL rate by hand.","bad")).finally(()=>{t.disabled=false;});return;}
     case"dl-template":download("gear-import-template.csv",CSV.toCSV(CSV.templateRows()));return;
-    case"import":M.imp={opts:{update:true,dayFirst:true}};importModal();return;
+    case"import":if(!isAdmin())return;M.imp={opts:{update:true,dayFirst:true}};importModal();return;
     case"imp-run":{const jobs=CSV.run(M.imp.plan);jobs.forEach(f=>f());const s=CSV.summary(M.imp.plan);M.imp.step="done";M.imp.msg=`Added ${s.units}, updated ${s.updates}${s.errors?`, ${s.errors} rows with errors left out`:""}. ${S.mode==="live"?"They sync to the server in the background.":""}`;importModal();break;}
     case"label-all":labelPool().forEach(i=>UI.labelSel.add(i.id));break;
     case"label-none":UI.labelSel.clear();break;
     case"print-labels":printLabels(G.items().filter(i=>UI.labelSel.has(i.id)).sort(G.byTag));return;
     case"clear-failed":S.failed=[];LSx.set("gc-failed",[]);break;
     case"rm-examples":removeExamples();break;
+    case"view-as-crew":if(!realAdmin())return;UI.viewAsCrew=t.dataset.v==="on";LSx.set("gc-view-as-crew",UI.viewAsCrew);toast(UI.viewAsCrew?"Viewing as crew":"Back to admin view","ok");break;
+    case"removal-request":{const i=G.item(id);if(!i)return;openModal(`${mh("Request removal of "+esc(i.tag))}<form data-form="removal" data-id="${i.id}"><div class="mb"><div>${esc(i.name)} stays in the inventory until an admin approves the removal.</div><label class="f">Why should it be removed?<textarea class="input" name="reason" rows="3" autofocus placeholder="e.g. Broken beyond repair, sold, duplicate entry"></textarea></label></div><div class="mf"><button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Send request</button></div></form>`);return;}
+    case"removal-keep":St.patch("items",id,{removal_requested_by:null,removal_requested_at:null,removal_reason:""});toast(isAdmin()?"Kept. The request is cleared.":"Request withdrawn","ok");break;
     case"reset-demo":try{localStorage.removeItem("gc-demo-data");}catch(e){}location.reload();return;
     case"ack":return;
   }
@@ -801,6 +829,16 @@ document.addEventListener("submit",e=>{const f=e.target;const k=f.dataset.form;i
         if(from&&!G.linesOf(from.id).length)St.loadJobLines(from.id).then(copy);else if(from)copy();}
       go("job-"+j.id);return;}
   }
+  if(k==="removal"){St.patch("items",f.dataset.id,{removal_requested_by:S.me&&S.me.id,removal_requested_at:St.nowISO(),removal_reason:g("reason")});closeModal();toast("Removal requested. An admin will review it.","ok");}
+  if(k==="case-contents"){if(!isAdmin()||M.kind!=="case")return;
+    if(M.picker.q){ // Enter in the search box (or a scanner) adds the match instead of saving
+      const fc=G.findCode(M.picker.q);const hits=G.searchItems(M.picker.q,2).filter(x=>x.id!==M.id);const hit=fc&&fc.type==="item"&&fc.obj.id!==M.id?fc.obj:hits.length===1?hits[0]:null;
+      if(hit&&!M.picker.ids.includes(hit.id))M.picker.ids.push(hit.id);if(hit){M.picker.q="";rerenderPicker();}else toast("Tap the item you want in the list","bad");return;}
+    const caseId=M.id,before=new Set(G.caseContents(caseId).map(x=>x.id)),after=new Set(M.picker.ids);
+    const inStudio=x=>x.status==="available"&&!G.jobHolding(x.id);let added=0,removed=0;
+    after.forEach(id=>{if(before.has(id))return;const x=G.item(id);if(!x)return;const pa={home_case_id:caseId};if(inStudio(x))pa.in_case_id=caseId;St.patch("items",id,pa);St.log("edited",{item_id:id,case_id:caseId,note:"home case set"});added++;});
+    before.forEach(id=>{if(after.has(id))return;const x=G.item(id);if(!x)return;const pa={home_case_id:null};if(inStudio(x)&&x.in_case_id===caseId)pa.in_case_id=null;St.patch("items",id,pa);St.log("edited",{item_id:id,note:"removed from home case"});removed++;});
+    closeModal();toast(added||removed?`Saved: ${added} added, ${removed} removed`:"No changes","ok");}
   if(k==="item")submitItem(f);
   if(k==="kit"){if(!g("name")){$("#f-err").textContent="Name the kit.";return;}const d={name:g("name"),tag:g("tag").toUpperCase()||null,description:g("description"),item_ids:M.picker.ids.slice()};
     if(d.tag&&[...S.kits.values()].some(x=>x.id!==M.id&&x.tag===d.tag)){$("#f-err").textContent=`Tag ${d.tag} is already used.`;return;}
