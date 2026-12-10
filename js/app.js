@@ -218,7 +218,8 @@ function vJob(){
     <h1>${esc(j.name)}</h1><div class="small muted">Responsible: <b style="color:var(--ink)">${esc(who||"nobody set")}</b>${j.notes?" · "+esc(j.notes):""}</div></div>
     ${jobChip(j)}<button class="btn small" data-write data-act="edit-job" data-id="${j.id}">Edit</button>
     <button class="btn small" data-write data-act="pull-again" data-id="${j.id}" title="Start a new job with this gear">Pull again</button>
-    <button class="btn small" data-write data-act="job-to-kit" data-id="${j.id}" title="Save this gear as a reusable kit">Save as kit</button></div>
+    <button class="btn small" data-write data-act="job-to-kit" data-id="${j.id}" title="Save this gear as a reusable kit">Save as kit</button>
+    ${["out","wrapped","closed"].includes(j.status)&&window.GCChecklist?`<button class="btn small" data-act="checklist" data-id="${j.id}" title="A black-and-white paper checklist to take on the shoot and file">Checklist PDF</button>`:""}</div>
   <div class="stepper">${steps.map((s,i)=>`<span class="${i<idx?"done":i===idx?"on":""}">${s[1]}</span>`).join("")}</div>${body}`;}
 function scanBarHTML(id,ph){const q=val(id);let sg="";
   if(q&&!G.findCode(q)){const r=[...[...S.kits.values()].filter(k=>G.matches([k.name,k.tag],q)).slice(0,3).map(k=>`<button type="button" data-act="pick-code" data-code="${esc(k.tag)}" data-for="${id}">${chip("Kit","acc")}<b>${esc(k.name)}</b></button>`),
@@ -841,7 +842,10 @@ document.addEventListener("click",e=>{
     case"leave":{const l=lineById(id);if(l)St.patch("job_lines",id,{state:"left",reason:job&&G.issueFor(job,G.item(l.item_id))?"Unavailable":G.LEAVE_REASONS[0]});break;}
     case"unleave":St.patch("job_lines",id,{state:"planned",reason:""});break;
     case"rm-line":{const l=lineById(id);if(l)G.removeLine(l);break;}
-    case"confirm-out":{if(job&&G.confirmOut(job)){toast(`${job.name} checked out`,"ok");}break;}
+    case"confirm-out":{if(job&&G.confirmOut(job)){toast(`${job.name} checked out. Download the paper checklist with Checklist PDF.`,"ok");}break;}
+    case"checklist":{const j2=S.jobs.get(id);if(!j2||!window.GCChecklist)return;toast("Making the checklist…");
+      const make=()=>window.GCChecklist.pdf(S.jobs.get(id)).then(r=>toast(`Saved ${r.file}`,"ok")).catch(err=>toast(err.message||"Couldn't make the checklist","bad"));
+      if(!G.linesOf(id).length)St.loadJobLines(id).then(make);else make();return;}
     case"wrap-case":{UI.wrapCase[t.dataset.jid]=id;LSx.set("gc-wrapcase",UI.wrapCase);const j=S.jobs.get(t.dataset.jid);if(j)G.wrapScan(j,G.item(id).tag,null);toast("Packing into "+G.item(id).tag,"ok");break;}
     case"wrap-case-clear":delete UI.wrapCase[id];LSx.set("gc-wrapcase",UI.wrapCase);break;
     case"wrap-mark":{const l=lineById(id);if(!l||!job)break;const s=t.dataset.s;if(s==="damaged"){noteForm("What's damaged?","It stays on the job and comes back to the studio. A repair record opens at check-in.","wrap-dmg",{id});return;}G.wrapMark(job,l,s);break;}
