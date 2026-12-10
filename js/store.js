@@ -208,10 +208,15 @@ Store.signInEmail=async function(email){
   const {error}=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+location.pathname,shouldCreateUser:true}});
   return error?{ok:false,message:error.message}:{ok:true};
 };
+/* Signing out also removes this person's offline copy (gear, jobs and, for admins, costs) from the device,
+   so the next person on a shared phone can't read it. Sign-out is blocked while changes are still waiting to sync. */
+function forgetDevice(){const id=S.me&&S.me.id;
+  try{if(id){localStorage.removeItem("gc-cache-"+id);localStorage.removeItem("gc-outbox-"+id);}localStorage.removeItem("gc-last-me");localStorage.removeItem("gc-failed");}catch(e){}
+  TABLES.forEach(t=>{S[t]=new Map();});S.events=[];S.failed=[];S.outbox=[];}
 Store.signOut=async function(){
   if(S.outbox.length&&!confirmSignOut())return;
   try{if(sb)await sb.auth.signOut();}catch(e){}
-  S.session=null;S.me=null;emit();
+  forgetDevice();S.session=null;S.me=null;emit();
 };
 let confirmSignOut=()=>true;Store.setSignOutGuard=f=>{confirmSignOut=f;};
 
@@ -234,7 +239,7 @@ Store.boot=async function(){
   else if(!navigator.onLine&&last){/* offline: keep working from the cache until the connection returns */}
   else{S.me=null;S.loaded=true;emit();}
   sb.auth.onAuthStateChange((ev,sess)=>{
-    if(ev==="SIGNED_OUT"){S.session=null;S.me=null;LS.set("gc-last-me",null);emit();return;}
+    if(ev==="SIGNED_OUT"){if(!S.outbox.length)forgetDevice();else LS.set("gc-last-me",null);S.session=null;S.me=null;emit();return;}
     if(sess&&(!S.session||S.session.user.id!==sess.user.id))onSession(sess);else if(sess)S.session=sess;
   });
 };

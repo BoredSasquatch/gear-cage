@@ -55,7 +55,7 @@ const IC={
 };
 
 /* ---------- UI state and routing ---------- */
-const UI={viewAsCrew:LSx.get("gc-view-as-crew",false),v:"home",id:null,inputs:{},jobFilter:"active",gearQ:"",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",showLeft:true,audit:null,auditTicks:new Set(),auditFound:[],paAll:false};
+const UI={viewAsCrew:LSx.get("gc-view-as-crew",false),v:"home",id:null,inputs:{},jobFilter:"active",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",audit:null,auditTicks:new Set(),auditFound:[],paAll:false};
 const M={};
 const VIEWS={home:vHome,jobs:vJobs,job:vJob,gear:vGear,item:vItem,kits:vKits,maint:vMaint,labels:vLabels,people:vPeople,more:vMore,settings:vSettings,audit:vAudit};
 function route(){const h=(location.hash||"").slice(1);const m=h.match(/^(job|item)-(.+)$/);
@@ -81,13 +81,16 @@ function render(){
   if(ae&&ae.id&&ae.closest&&ae.closest("#view")){fid=ae.id;try{sel=[ae.selectionStart,ae.selectionEnd];}catch(e){}}
   const nav=UI.v==="job"?"jobs":UI.v==="item"?"gear":["kits","maint","labels","people","settings","audit"].includes(UI.v)?"more":UI.v;
   document.querySelectorAll("[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===nav));
-  $("#sync").outerHTML=syncHTML();
-  $("#studio").textContent=S.settings.studio||"Equipment check-out";
-  $("#banners").innerHTML=bannersHTML();
+  updateSync();
+  const studio=$("#studio"),sname=S.settings.studio||"Equipment check-out";if(studio.textContent!==sname)studio.textContent=sname;
+  setHTML($("#banners"),bannersHTML());
   let html="";try{html=VIEWS[UI.v]();}catch(e){console.error(e);html=`<div class="panel empty">Something went wrong showing this page. ${esc(e.message)}</div>`;}
-  $("#view").innerHTML=html;
+  // Only touch the page when something on it changed: background syncs then leave buttons, scroll and focus alone.
+  if(!setHTML($("#view"),html))return;
   if(fid){const el=document.getElementById(fid);if(el){el.focus({preventScroll:true});if(sel&&el.setSelectionRange&&sel[0]!=null){try{el.setSelectionRange(sel[0],sel[1]);}catch(e){}}}}
 }
+/* replace an element's contents only when they differ from what was last drawn; true if it was redrawn */
+function setHTML(el,html){if(!el||el._drawn===html)return false;el.innerHTML=html;el._drawn=html;return true;}
 function chromeHTML(){
   const tab=(h,ic,t)=>`<a href="#${h}" data-nav="${h}">${IC[ic]}<span>${t}</span></a>`;
   return `<header class="top"><div class="wrap"><div class="top-row">
@@ -95,7 +98,7 @@ function chromeHTML(){
       <div class="app"><b>Gear Cage</b><span id="studio"></span></div></a>
     <nav class="desk">${["home:Overview","jobs:Jobs","gear:Gear","kits:Kit assembly","maint:Maintenance","labels:Labels"].map(x=>{const[h,t]=x.split(":");return`<a href="#${h}" data-nav="${h}">${t}</a>`;}).join("")}
       <a href="#more" data-nav="more">More</a></nav>
-    <span id="sync"></span>
+    <span id="sync" class="sync" data-act="sync" role="status"></span>
     <button class="btn primary small" data-act="scan" style="min-height:38px">${IC.cam} Scan</button>
   </div></div></header>
   <div class="wrap" id="banners"></div>
@@ -104,15 +107,16 @@ function chromeHTML(){
     <button class="scanbtn" data-act="scan" aria-label="Scan a QR label"><span class="c">${IC.scan}</span></button>
     ${tab("gear","gear","Gear")}${tab("more","more","More")}</nav>`;
 }
-function syncHTML(){
-  const n=St.pending();let cls="",t="Synced";
-  if(S.mode==="demo"){cls="wait";t="Demo mode";}
-  else if(!S.online){cls="off";t=n?`Offline · ${n} waiting`:"Offline";}
-  else if(S.syncing){cls="wait";t="Syncing…";}
-  else if(n){cls="wait";t=`${n} waiting`;}
-  else if(S.lastSync)t="Synced "+fmtWhen(S.lastSync);
-  return `<span id="sync" class="sync ${cls}" data-act="sync" title="${esc(t)}"><i></i><span class="t">${esc(t)}</span></span>`;
-}
+/* Sync light: a short fixed-width label so the header never shifts as it changes; the details are in its tooltip. */
+function syncState(){
+  const n=St.pending();
+  if(S.mode==="demo")return{cls:"wait",label:"Demo",title:"Demo mode: saved on this device only"};
+  if(!S.online)return{cls:"off",label:n?`Offline · ${n}`:"Offline",title:n?`Offline. ${n} change${n>1?"s":""} waiting to sync`:"Offline"};
+  if(S.syncing)return{cls:"wait",label:"Syncing",title:"Syncing…"};
+  if(n)return{cls:"wait",label:`${n} waiting`,title:`${n} change${n>1?"s":""} waiting to sync`};
+  return{cls:"",label:"Synced",title:S.lastSync?"Synced "+fmtWhen(S.lastSync):"Synced"};}
+function updateSync(){const el=$("#sync");if(!el)return;const s=syncState();const key=s.cls+"|"+s.label+"|"+s.title;if(el._state===key)return;el._state=key;
+  el.className="sync "+s.cls;el.title=s.title;el.innerHTML=`<i></i><span class="t">${esc(s.label)}</span>`;}
 function bannersHTML(){let h="";
   if(S.mode==="demo")h+=`<div class="banner"><div class="grow"><b>Demo mode.</b> Example gear, saved on this device only. Follow the setup guide to connect Supabase and share it with your crew.</div></div>`;
   if(S.error)h+=`<div class="banner bad"><div class="grow">${esc(S.error)}</div></div>`;

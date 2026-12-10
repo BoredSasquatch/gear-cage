@@ -12,7 +12,9 @@ const ALIASES={assettag:"tag",tag:"tag",barcode:"tag",qr:"tag",name:"name",item:
   replacementcost:"replacement_cost",replacementvalue:"replacement_cost",replacement:"replacement_cost",currency:"cost_currency",cur:"cost_currency",pricecurrency:"cost_currency",costcurrency:"cost_currency",supplier:"supplier",vendor:"supplier",serviceeverydays:"service_days",serviceevery:"service_days",serviceinterval:"service_days",servicedays:"service_days",
   lastserviced:"last_serviced",lastservice:"last_serviced",alwaysgoesoutwith:"companions",goeswith:"companions",companions:"companions",accessories:"companions",notes:"notes",note:"notes",comments:"notes",owner:"owner",ownership:"owner",ownedby:"owner",owned:"owner"};
 const STATUS_WORDS={instudio:"available",available:"available",instock:"available",ok:"available",inrepair:"maintenance",repair:"maintenance",maintenance:"maintenance",missing:"lost",lost:"lost",stolen:"lost",retired:"retired",sold:"retired",out:"out"};
-const cell=v=>{v=v==null?"":String(v);return/[",\n\r;]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+/* text starting with = + - @ would run as a formula in Excel, so it gets a leading apostrophe (numbers are left alone) */
+const cell=v=>{const num=typeof v==="number";v=v==null?"":String(v);if(!num&&/^[=+\-@\t\r]/.test(v)&&!/^-?\d+(\.\d+)?$/.test(v))v="'"+v;
+  return/[",\n\r;]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
 const toCSV=rows=>"﻿"+rows.map(r=>r.map(cell).join(",")).join("\r\n");
 const normH=h=>String(h||"").toLowerCase().replace(/[^a-z0-9]/g,"");
 const yes=v=>/^(y|yes|true|1|x|critical|case)$/i.test(String(v||"").trim());
@@ -52,7 +54,7 @@ function plan(rows,opts){
   if(!keys.includes("name")){res.fatal="Couldn't find a Name column. Start from the template so the headers match.";return res;}
   const byTag=new Map(G.items().map(i=>[String(i.tag||"").toUpperCase(),i]));const seen=new Set();
   rows.slice(1).forEach((r,ri)=>{
-    const raw={};keys.forEach((k,ci)=>{if(k&&raw[k]===undefined)raw[k]=String(r[ci]??"").trim();});
+    const raw={};keys.forEach((k,ci)=>{if(k&&raw[k]===undefined)raw[k]=String(r[ci]??"").trim().replace(/^'(?=[=+\-@])/,"");});
     const e={line:ri+2,raw,errors:[],warns:[],action:"new",data:{},qty:1,tag:(raw.tag||"").toUpperCase()};
     if(!Object.values(raw).some(Boolean))return;
     if(/^example\b/i.test(raw.name||"")){e.action="skip";e.warns.push("Template example row");res.entries.push(e);return;}
