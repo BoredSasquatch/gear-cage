@@ -321,3 +321,12 @@ button.thumb.ph:hover,button.thumb.ph:focus-visible{border-color:var(--accent);c
 .kpi .v{min-width:0;overflow-wrap:anywhere}
 .kpi .v .v-short{display:none}
 @media (max-width:600px){.kpi .v .v-full{display:none}.kpi .v .v-short{display:inline}}
+
+/* drop-off, morning check, audit, counted bags (Dec 2026) */
+.input.count{width:4.5em;min-height:34px;padding:4px 8px;display:inline-block;margin:0 4px;text-align:center}
+details.case-items{border-top:1px solid var(--line)}
+details.case-items>summary{cursor:pointer;padding:8px 16px 8px 62px;list-style:none}
+details.case-items>summary::-webkit-details-marker{display:none}
+details.case-items>summary::before{content:"▸ ";display:inline-block;width:1em}
+details.case-items[open]>summary::before{content:"▾ "}
+details.case-items .line{padding-left:32px}

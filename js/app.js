@@ -29,6 +29,8 @@ const chip=(txt,k)=>`<span class="chip ${k||""}">${esc(txt)}</span>`;
 const statusChip=s=>{const x=G.STATUS[s]||G.STATUS.available;return chip(x[0],x[1]);};
 const jobChip=j=>{const x=G.JOB_STATUS[j.status]||["",""];return chip(isOverdue(j)?`${G.diffDays(j.due_on,G.today())}d overdue`:x[0],isOverdue(j)?"bad":x[1]);};
 const tagHTML=i=>i?`<span class="tag ${i.is_case?"case":""}">${esc(i.tag)}</span>`:"";
+/* item name, plus "bag of 6" for a counted bag or box */
+const nameHTML=i=>i?`<b>${esc(i.name)}</b>${G.qtyOf(i)>1?` <span class="chip">bag of ${G.qtyOf(i)}</span>`:""}`:"";
 /* Equipment photos: a small square thumbnail beside the item wherever it's listed; tap for the full photo. */
 const photoUrl=(i,thumb)=>St.photoUrl(i,thumb);
 function thumbHTML(i,placeholder){if(!i)return"";
@@ -53,9 +55,9 @@ const IC={
 };
 
 /* ---------- UI state and routing ---------- */
-const UI={viewAsCrew:LSx.get("gc-view-as-crew",false),v:"home",id:null,inputs:{},jobFilter:"active",gearQ:"",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",showLeft:true};
+const UI={viewAsCrew:LSx.get("gc-view-as-crew",false),v:"home",id:null,inputs:{},jobFilter:"active",gearQ:"",gearCat:"",gearStatus:"",mFilter:"open",jobMode:{},wrapCase:LSx.get("gc-wrapcase",{}),ack:{},labelSel:new Set(),labelLayout:LSx.get("gc-label-layout","medium"),labelSkip:0,labelFilter:"",showLeft:true,audit:null,auditTicks:new Set(),auditFound:[],paAll:false};
 const M={};
-const VIEWS={home:vHome,jobs:vJobs,job:vJob,gear:vGear,item:vItem,kits:vKits,maint:vMaint,labels:vLabels,people:vPeople,more:vMore,settings:vSettings};
+const VIEWS={home:vHome,jobs:vJobs,job:vJob,gear:vGear,item:vItem,kits:vKits,maint:vMaint,labels:vLabels,people:vPeople,more:vMore,settings:vSettings,audit:vAudit};
 function route(){const h=(location.hash||"").slice(1);const m=h.match(/^(job|item)-(.+)$/);
   if(m){UI.v=m[1];UI.id=m[2];}else{UI.v=VIEWS[h]?h:"home";UI.id=null;}
   if(UI.v==="job"&&UI.id&&S.jobs.get(UI.id)&&S.jobs.get(UI.id).status==="closed"&&!G.linesOf(UI.id).length)St.loadJobLines(UI.id);
@@ -77,7 +79,7 @@ function render(){
   document.body.classList.toggle("ro",!canWrite());
   const ae=document.activeElement;let fid=null,sel=null;
   if(ae&&ae.id&&ae.closest&&ae.closest("#view")){fid=ae.id;try{sel=[ae.selectionStart,ae.selectionEnd];}catch(e){}}
-  const nav=UI.v==="job"?"jobs":UI.v==="item"?"gear":["kits","maint","labels","people","settings"].includes(UI.v)?"more":UI.v;
+  const nav=UI.v==="job"?"jobs":UI.v==="item"?"gear":["kits","maint","labels","people","settings","audit"].includes(UI.v)?"more":UI.v;
   document.querySelectorAll("[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===nav));
   $("#sync").outerHTML=syncHTML();
   $("#studio").textContent=S.settings.studio||"Equipment check-out";
@@ -117,6 +119,7 @@ function bannersHTML(){let h="";
   if(realAdmin()&&UI.viewAsCrew)h+=`<div class="banner"><div class="grow"><b>Viewing as crew.</b> Costs, ownership and admin tools are hidden, exactly as crew see the app.</div><button class="btn small" data-act="view-as-crew" data-v="off">Back to admin view</button></div>`;
   if(showFin()&&G.needsRate())h+=`<div class="banner"><div class="grow"><b>Some prices are in ${G.dispCur()==="LKR"?"US dollars":"rupees"}.</b> Set an exchange rate so totals include them.</div><a class="btn small" href="#settings">Set rate</a></div>`;
   if(isAdmin()&&S.mode==="live"&&S.loaded&&!S.hasFinance&&navigator.onLine)h+=`<div class="banner bad"><div class="grow"><b>Costs are still visible to crew.</b> Run database update 4 in Supabase to make costs and ownership admin-only.</div></div>`;
+  if(isAdmin()&&S.mode==="live"&&S.loaded&&!S.hasV5&&navigator.onLine)h+=`<div class="banner"><div class="grow"><b>New check-in tools are waiting.</b> Run database update 5 in Supabase to turn on drop-off by case, the morning check, kit packing plans, audits and counted bags.</div></div>`;
   if(S.failed.length)h+=`<div class="banner bad"><div class="grow">${S.failed.length} change${S.failed.length>1?"s":""} couldn't be saved to the server.</div><a class="btn small" href="#settings">See details</a></div>`;
   if(G.items().some(i=>i.example)&&S.mode!=="demo")h+=`<div class="banner"><div class="grow">Example data is loaded. Remove it once your own gear is in.</div><a class="btn small" href="#settings">Remove examples</a></div>`;
   return h;}
@@ -133,7 +136,7 @@ function pendingHTML(){return `<div class="signin"><div class="card"><img src="a
   <button class="btn" data-act="recheck">Check again</button><button class="btn" data-act="signout">Sign out</button></div></div>`;}
 
 /* ---------- home ---------- */
-function stageFor(j){return j.status==="booked"?{t:"Pull",m:"pull"}:j.status==="out"?{t:"Wrap",m:"wrap"}:j.status==="wrapped"?{t:"Check in",m:"studio"}:{t:"Open",m:""};}
+function stageFor(j){return j.status==="booked"?{t:"Pull",m:"pull"}:j.status==="out"?{t:"Wrap",m:"wrap"}:j.status==="wrapped"?{t:"Drop off",m:"studio"}:{t:"Open",m:""};}
 function jobProgress(j){const ls=G.linesOf(j.id).filter(l=>l.state!=="left");const n=ls.length||0;
   if(j.status==="booked")return[ls.filter(l=>l.state==="pulled").length,n,"pulled"];
   if(j.status==="out")return[ls.filter(l=>["packed","loose","damaged","missing"].includes(l.state)).length,n,"packed"];
@@ -158,6 +161,7 @@ function vHome(){
   return `<div class="head"><div class="sp"><span class="eyebrow">${fmtDate(G.today())}${first?" · Hi "+esc(first):""}</span><h1>${esc(S.settings.studio||"Studio")}</h1></div>
     <button class="btn primary" data-write data-act="new-job">New job</button></div>
   <div class="stack">
+  ${homeChecksHTML()}
   ${mine.length?`<div class="panel"><div class="ptitle"><h2>Your jobs</h2></div>${mine.map(jobCard).join("")}</div>`:""}
   <div class="panel"><div class="ptitle"><h2>${mine.length?"Other jobs":"Jobs on now and coming up"}</h2><a class="btn small" href="#jobs">All jobs</a></div>
     ${others.length?others.map(jobCard).join(""):`<div class="empty">${mine.length?"No other jobs.":"No jobs booked. Start one when a shoot is planned."}</div>`}</div>
@@ -179,8 +183,18 @@ function vHome(){
       ...repair.map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${chip("In repair","warn")}${tagHTML(i)}<div class="grow">${esc(i.name)}</div></div>`),
       ...due.map(d=>`<div class="row click" data-act="item" data-id="${d.item.id}">${chip(d.left<0?"Service overdue":d.left===0?"Service today":"Service in "+d.left+"d",d.left<=0?"warn":"")}${tagHTML(d.item)}<div class="grow">${esc(d.item.name)}</div></div>`)
     ].join("")||`<div class="empty">Nothing overdue, missing, clashing or due for service.</div>`}</div>
+  ${G.v5()?putAwayHTML(G.putAwayList(),6):""}
   </div>`;
 }
+/* Home: morning checks waiting, and (for admins) the monthly audit when it's due */
+function homeChecksHTML(){if(!G.v5())return"";let h="";
+  const cj=G.checkJobs();
+  if(cj.length)h+=`<div class="panel"><div class="ptitle"><h2>Morning check</h2><span class="small muted">Cases that came back unchecked</span></div>${cj.map(j=>{const p=G.pendingLines(j.id);const cases=new Set(p.map(l=>(G.item(l.item_id)||{}).in_case_id).filter(Boolean)).size;
+    const old=p.some(l=>l.back_at&&String(l.back_at).slice(0,10)<G.today());
+    return `<div class="row click" data-act="open-job" data-id="${j.id}"><div class="grow"><b>${esc(j.name)}</b><div class="small muted">${p.length} item${p.length>1?"s":""}${cases?` in ${cases} case${cases>1?"s":""}`:""} to check${j.responsible_id?" · "+esc(G.personName(j.responsible_id)):""}</div></div>${old?chip("Waiting since "+fmtDate(String(p.reduce((m,l)=>l.back_at&&l.back_at<m?l.back_at:m,"9")).slice(0,10)),"warn"):""}<span class="btn small primary">Check</span></div>`;}).join("")}</div>`;
+  const a=G.auditProgress();
+  if(isAdmin()&&a.isDue&&a.pct<100)h+=`<div class="banner"><div class="grow"><b>Monthly audit ${G.today()>a.due?"was due":"due today,"} ${G.today()>a.due?fmtDate(a.due):""}.</b> ${a.done} of ${a.total} items checked this month (${a.pct}%).</div><a class="btn small primary" href="#audit">${a.done?"Continue audit":"Start audit"}</a></div>`;
+  return h;}
 
 /* ---------- jobs list ---------- */
 function vJobs(){
@@ -197,7 +211,7 @@ function modeFor(j){const m=UI.jobMode[j.id];if(j.status==="booked")return"pull"
 function vJob(){
   const j=S.jobs.get(UI.id);if(!j)return `<div class="panel empty">This job isn't here. It may have been deleted. <a href="#jobs">Back to jobs</a></div>`;
   const mode=modeFor(j);const who=G.personName(j.responsible_id);
-  const steps=[["pull","Pull"],["wrap","Wrap on set"],["studio","Studio check-in"],["done","Closed"]];const idx=steps.findIndex(s=>s[0]===mode);
+  const steps=[["pull","Pull"],["wrap","Wrap on set"],["studio","Drop-off at studio"],["done","Closed"]];const idx=steps.findIndex(s=>s[0]===mode);
   let body="";
   if(mode==="pull")body=pullView(j);else if(mode==="wrap")body=wrapView(j);else if(mode==="studio")body=studioView(j);else body=doneView(j);
   return `<div class="head"><div class="sp"><span class="eyebrow"><a href="#jobs" style="color:inherit">Jobs</a> · ${fmtDate(j.starts_on)}${j.due_on&&j.due_on!==j.starts_on?" to "+fmtDate(j.due_on):""}</span>
@@ -220,7 +234,9 @@ function itemMeta(i,l){const kit=l&&l.kit_id&&S.kits.get(l.kit_id);const parent=
 function pullView(j){
   const sm=G.pullSummary(j);const ls=sm.ls.map(l=>Object.assign({},l,{it:G.item(l.item_id)})).filter(l=>l.it);
   const onJob=new Set(ls.map(l=>l.item_id));
-  const key=l=>{const h=l.it.home_case_id;if(h&&onJob.has(h)){const c=G.item(h);return"1|In "+c.tag+" "+c.name;}return"2|"+([l.it.room,l.it.shelf].filter(Boolean).join(" · ")||"No shelf set");};
+  const key=l=>{const h=l.it.home_case_id;const c=h&&G.item(h);if(c&&onJob.has(h))return"1|In "+c.tag+" "+c.name;
+    if(c)return"2|Take from "+c.tag+" "+c.name+([c.room,c.shelf].filter(Boolean).length?" · "+[c.room,c.shelf].filter(Boolean).join(" · "):""); // a rigged part pulled out of its usual case
+    return"3|"+([l.it.room,l.it.shelf].filter(Boolean).join(" · ")||"No shelf set");};
   const groups=lineGroups(ls,key);const kits=[...S.kits.values()].sort((a,b)=>a.name.localeCompare(b.name));
   const ack=UI.ack[j.id];const canGo=canWrite()&&sm.going.length&&!sm.pending&&!sm.blocked&&(!sm.critLeft||ack);
   const why=!sm.going.length?"Add a kit or scan gear to build the pull sheet.":sm.pending?`${sm.pending} item${sm.pending>1?"s":""} still to scan or leave behind.`:sm.blocked?`${sm.blocked} item${sm.blocked>1?"s are":" is"} not available. Swap or leave them.`:sm.critLeft&&!ack?"Confirm you're leaving critical items behind.":"Everything is pulled. Ready to go.";
@@ -243,7 +259,7 @@ function pullLine(j,l){const i=l.it;const left=l.state==="left";const issue=!lef
   const pulled=l.state==="pulled";
   return `<div class="line ${left?"left":pulled?"done":""} ${issue?"prob":""}">
     <button class="tick" data-write data-act="pull-tick" data-id="${l.id}" aria-pressed="${pulled}" aria-label="Pulled ${esc(i.name)}" ${left?"disabled":""}>${CHECK}</button>
-    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}</div>
+    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}</div>
       <div class="small muted">${itemMeta(i,l)}</div>
       ${issue?`<div class="warnline"><b>${esc(issue)}.</b>${swaps.length?`<select class="input" style="width:auto;min-height:36px" data-swap="${l.id}" aria-label="Swap for"><option value="">Swap for…</option>${swaps.map(s=>`<option value="${s.id}">${esc(s.tag)} · ${esc(s.name)}</option>`).join("")}</select>`:"No spare available."}</div>`:""}
       ${clashes.length?`<div class="small" style="color:var(--warn)">Also booked on ${clashes.map(o=>`${esc(o.name)} (${fmtDate(o.starts_on)})`).join(", ")}</div>`:""}
@@ -272,26 +288,41 @@ function wrapView(j){
     <div class="small muted">${todo.length?`${todo.length} still to pack. Every item must be packed, marked loose, damaged or missing before you finish.`:"Everything is accounted for."}</div></div>
     <div style="display:grid;gap:6px"><button class="btn primary big" data-write data-act="finish-wrap" data-id="${j.id}" ${todo.length?"disabled":""}>Finish wrap</button>
     <button class="btn small" data-act="skip-wrap" data-id="${j.id}">Skip to studio check-in</button></div></div>`;}
-function wrapLine(j,l){const i=l.it;const wrongHome=l.state==="packed"&&i.home_case_id&&i.home_case_id!==l.packed_case_id?G.item(i.home_case_id):null;
+function wrapLine(j,l){const i=l.it;const wrongHome=l.state==="packed"&&i.home_case_id&&!G.rightCase(j,i,l.packed_case_id)?G.item(i.home_case_id):null;
+  const tc=G.travelCase(j,i),plan=G.planFor(j,i.id);const travel=plan&&l.state==="out"?(plan==="loose"?"Travels loose (kit plan)":tc&&G.item(tc)?"Packs into "+G.item(tc).tag+" (kit plan)":""):"";
   const done=l.state==="packed"||l.state==="loose";
   return `<div class="line ${l.state==="out"?"":l.state==="damaged"||l.state==="missing"?"prob":"done"}">
     <button class="tick" data-write data-act="wrap-tick" data-id="${l.id}" aria-pressed="${done}" aria-label="${done?"Packed":"Mark as packed"}: ${esc(i.name)}" title="Tick if you can't scan the label">${CHECK}</button>
-    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}</div>
-      <div class="small muted">${i.home_case_id&&l.state==="out"?"Lives in "+esc((G.item(i.home_case_id)||{}).tag||""):itemMeta(i,l)}${l.wrap_by?" · "+esc(G.personName(l.wrap_by))+" "+fmtWhen(l.wrap_at):""}${l.note?" · "+esc(l.note):""}</div>
+    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}</div>
+      <div class="small muted">${travel?esc(travel):i.home_case_id&&l.state==="out"?"Lives in "+esc((G.item(i.home_case_id)||{}).tag||""):itemMeta(i,l)}${l.wrap_by?" · "+esc(G.personName(l.wrap_by))+" "+fmtWhen(l.wrap_at):""}${l.note?" · "+esc(l.note):""}</div>
       ${wrongHome?`<div class="warnline">Normally lives in ${esc(wrongHome.tag)} ${esc(wrongHome.name)}</div>`:""}</div>
     <div class="acts" data-write>${i.is_case&&l.state!=="missing"?ccBtn(j,i):""}${l.state==="out"?(i.is_case?`<button class="btn small" data-act="wrap-case" data-jid="${j.id}" data-id="${i.id}">Pack into this</button>`:"")+
       `<button class="btn small" data-act="wrap-mark" data-id="${l.id}" data-s="loose">Loose</button><button class="btn small" data-act="wrap-mark" data-id="${l.id}" data-s="damaged">Damaged</button><button class="btn small danger" data-act="wrap-mark" data-id="${l.id}" data-s="missing">Missing</button>`
       :`<button class="btn small" data-act="wrap-mark" data-id="${l.id}" data-s="out">Undo</button>`}</div></div>`;}
 
 /* studio check-in */
+/* Drop-off at the studio: scan each case and anything loose. A case brings back what was packed in it at wrap;
+   what nobody packed at wrap comes back "to verify" for the morning check. Items not in any case are scanned one by one. */
 function studioView(j){
   const sm=G.studioSummary(j);const ls=sm.ls.map(l=>Object.assign({},l,{it:G.item(l.item_id)})).filter(l=>l.it);
-  const g=lineGroups(ls,l=>l.packed_case_id?"c"+l.packed_case_id:l.state==="loose"?"loose":"none");
-  const order=[...g.keys()].sort((a,b)=>(a==="none")-(b==="none")||(a==="loose")-(b==="loose"));
-  const title=k=>k==="none"?"Not packed at wrap":k==="loose"?"Travelled loose":(()=>{const c=G.item(k.slice(1));return"In "+(c?c.tag+" "+c.name:"a case");})();
-  return `<div class="panel pad stack">${scanBarHTML("scan-studio","Scan each item back onto the shelf")}
-    <div class="small muted">Scan a case first to see what's packed in it, then scan each item as you unpack. Label won't scan? Tick the box next to the item instead. Whoever checks gear in is logged; the job stays with ${esc(G.personName(j.responsible_id)||"the responsible person")}.</div></div>
-  <div class="panel" style="margin-top:14px">${order.map(k=>{const arr=g.get(k);return `<div class="loc"><span>${esc(title(k))}</span><span class="muted" style="margin-left:auto">${arr.filter(l=>l.back_at).length}/${arr.length}</span></div>${arr.sort((a,b)=>G.byTag(a.it,b.it)).map(l=>studioLine(j,l)).join("")}`;}).join("")}</div>
+  const onJob=id=>!!G.lineFor(j.id,id);
+  const keyOf=l=>{if(l.it.is_case)return"c"+l.it.id;if(l.packed_case_id&&onJob(l.packed_case_id))return"c"+l.packed_case_id;
+    const tc=l.state==="out"&&G.travelCase(j,l.it);if(tc&&onJob(tc))return"c"+tc;return l.state==="loose"?"loose":"none";};
+  const g=lineGroups(ls,keyOf);
+  const caseKeys=[...g.keys()].filter(k=>k[0]==="c").sort((a,b)=>G.byTag(G.item(a.slice(1))||{},G.item(b.slice(1))||{}));
+  const caseGroup=k=>{const cid=k.slice(1);const c=G.item(cid);const arr=g.get(k);const cl=arr.find(l=>l.item_id===cid);const inner=arr.filter(l=>l.item_id!==cid);
+    const left=inner.filter(l=>!l.back_at&&!(l.state==="missing"&&l.back_by));const packed=inner.filter(l=>l.state==="packed").length;
+    const unchecked=inner.filter(l=>l.state==="out"&&!l.back_at).length;const pend=inner.filter(l=>l.verify==="pending").length;
+    const done=(!cl||cl.back_at)&&!left.length;
+    return `<div class="line ${done?"done":""}" style="align-items:center">${thumbHTML(c)}<div class="grow"><div class="t">${tagHTML(c)}${nameHTML(c)}${done?chip("Back","ok"):""}</div>
+      <div class="small muted">${inner.length} item${inner.length===1?"":"s"}${packed?` · ${packed} packed at wrap`:""}${unchecked?` · ${unchecked} not checked at wrap`+(G.v5()?", so they go to the morning check":", scan each one"):""}${pend?` · ${pend} for the morning check`:""}</div></div>
+      ${!done?`<button class="btn small primary" data-write data-act="dropoff-case" data-id="${cid}">Check in case</button>`:""}</div>
+      ${inner.length?`<details class="case-items" ${left.length&&!done&&!(packed+unchecked===left.length)?"open":""}><summary class="small muted">${done?"See what came back":"See what's inside"} (${inner.length})</summary>${inner.sort((a,b)=>G.byTag(a.it,b.it)).map(l=>studioLine(j,l)).join("")}</details>`:""}`;};
+  const loose=g.get("loose")||[],none=g.get("none")||[];
+  return `${morningCheckHTML(j)}<div class="panel pad stack">${scanBarHTML("scan-studio","Scan each case, then anything loose")}
+    <div class="small muted">Scan each case or crate: everything packed in it at wrap is checked in with it. Cases nobody packed at wrap come back too, and their contents go on the morning check. Gear that isn't in a case still needs its own scan. Label won't scan? Use Check in case, or tick the item. The job stays with ${esc(G.personName(j.responsible_id)||"the responsible person")}.</div></div>
+  ${caseKeys.length?`<div class="panel" style="margin-top:14px"><div class="loc"><span>Cases</span><span class="muted" style="margin-left:auto">${caseKeys.filter(k=>{const arr=g.get(k);return arr.every(l=>l.back_at||(l.state==="missing"&&l.back_by));}).length}/${caseKeys.length}</span></div>${caseKeys.map(caseGroup).join("")}</div>`:""}
+  ${loose.length||none.length?`<div class="panel" style="margin-top:14px">${[["Travelled loose",loose],["Not in a case: scan each",none]].filter(x=>x[1].length).map(([t,arr])=>`<div class="loc"><span>${t}</span><span class="muted" style="margin-left:auto">${arr.filter(l=>l.back_at).length}/${arr.length}</span></div>${arr.sort((a,b)=>G.byTag(a.it,b.it)).map(l=>studioLine(j,l)).join("")}`).join("")}</div>`:""}
   <div class="footer"><div class="grow"><div class="small"><b>${sm.done.length}</b> of ${sm.ls.length} checked in${sm.damaged.length?` · ${sm.damaged.length} damaged`:""}${sm.missing.length?` · ${sm.missing.length} missing${showFin()?` (${money(G.sum(sm.missing,l=>G.repl(G.item(l.item_id))))})`:""}`:""}</div>
     <div class="bar ${sm.left.length?"":"ok"}"><i style="width:${sm.ls.length?sm.done.length/sm.ls.length*100:0}%"></i></div>
     <div class="small muted">${sm.left.length?`${sm.left.length} still to check in. Items go back into stock as you scan them.`:"Every item is accounted for."}</div></div>
@@ -299,12 +330,30 @@ function studioView(j){
 function studioLine(j,l){const i=l.it;const back=!!l.back_at;const st=l.state;const conf=st==="missing"&&l.back_by;
   return `<div class="line ${back&&st==="returned"?"done":(st==="damaged"||st==="missing")?"prob":""}">
     <button class="tick" data-write data-act="studio-back" data-id="${l.id}" aria-pressed="${back}" aria-label="${back?"Checked in":"Mark as checked in"}: ${esc(i.name)}" title="Tick if you can't scan the label">${CHECK}</button>
-    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}${st==="damaged"?chip("Damaged","warn"):""}${st==="missing"?chip(conf?"Missing":"Missing at wrap","bad"):""}</div>
+    ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}${st==="damaged"?chip("Damaged","warn"):""}${st==="missing"?chip(conf?"Missing":"Missing at wrap","bad"):""}</div>
       <div class="small muted">${back?"Back "+fmtWhen(l.back_at)+(l.back_by?" · "+esc(G.personName(l.back_by)):""):esc([i.room,i.shelf].filter(Boolean).join(" · ")||"")}${l.note?" · "+esc(l.note):""}${st==="missing"&&showFin()?" · replace for "+money(G.repl(i)):""}</div></div>
     <div class="acts" data-write>${back||conf?`<button class="btn small" data-act="studio-undo" data-id="${l.id}">Undo</button>`:
       `<button class="btn small" data-act="studio-dmg" data-id="${l.id}">Damaged</button><button class="btn small danger" data-act="studio-miss" data-id="${l.id}">Missing</button>`}</div></div>`;}
+/* Morning check: the cases that came back unchecked. Open each one and confirm what's inside. */
+function morningCheckHTML(j){const pend=G.pendingLines(j.id).map(l=>Object.assign({},l,{it:G.item(l.item_id)})).filter(l=>l.it);if(!pend.length)return"";
+  const g=lineGroups(pend,l=>l.it.in_case_id||"none");const age=pend.reduce((m,l)=>l.back_at&&l.back_at<m?l.back_at:m,"9");const late=age!=="9"&&String(age).slice(0,10)<G.today();
+  return `<div class="panel" style="margin-bottom:14px"><div class="ptitle"><div><h2>Morning check</h2><div class="small muted">These came back in cases nobody checked at wrap. Open each case and confirm what's inside, or scan each item.</div></div>${chip(pend.length+" to check",late?"warn":"acc")}</div>
+    ${modeFor(j)==="done"?`<div class="pad" style="padding-bottom:0">${scanBarHTML("scan-check","Scan items to confirm they're here")}</div>`:""}
+    ${[...g.keys()].map(cid=>{const arr=g.get(cid).sort((a,b)=>G.byTag(a.it,b.it));const c=cid!=="none"&&G.item(cid);const easy=arr.filter(l=>!l.it.critical).length;
+      return `<div class="loc"><span>${c?"In "+esc(c.tag+" "+c.name):"Not in a case"}</span>${easy>1?`<button class="btn small" style="margin-left:auto" data-write data-act="mc-all" data-jid="${j.id}" data-case="${esc(cid)}">All here${easy<arr.length?" except critical":""} (${easy})</button>`:""}</div>
+      ${arr.map(l=>{const i=l.it;return `<div class="line">${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}</div>
+        <div class="small muted">${G.qtyOf(i)>1?`Count the bag: <input class="input count" type="number" min="0" id="mc-count-${l.id}" value="${G.qtyOf(i)}" aria-label="How many are in the bag"> of ${G.qtyOf(i)}`:"Is it in the case?"}</div></div>
+        <div class="acts" data-write><button class="btn small primary" data-act="mc-ok" data-id="${l.id}">Here</button><button class="btn small" data-act="mc-dmg" data-id="${l.id}">Damaged</button><button class="btn small danger" data-act="mc-miss" data-id="${l.id}">Missing</button></div></div>`;}).join("")}`;}).join("")}</div>`;}
+/* Put away: gear that's back but not in its own place. */
+function putAwayHTML(list,limit){if(!list.length)return"";const g=lineGroups(list,i=>i.in_case_id);const show=limit&&!UI.paAll?limit:9999;let n=0;
+  return `<div class="panel"><div class="ptitle"><div><h2>Put away</h2><div class="small muted">Back in the studio but not in their own place, like rigged parts packed in the camera case.</div></div>${chip(list.length+" item"+(list.length>1?"s":""),"acc")}</div>
+    ${[...g.keys()].map(cid=>{const c=G.item(cid);const arr=g.get(cid);if(n>=show)return"";
+      return `<div class="loc"><span>Now in ${esc(c?c.tag+" "+c.name:"a case")}</span>${arr.length>1?`<button class="btn small" style="margin-left:auto" data-write data-act="put-away-all" data-case="${cid}">All put away (${arr.length})</button>`:""}</div>
+      ${arr.map(i=>{if(n++>=show)return"";const h=i.home_case_id&&G.item(i.home_case_id);return `<div class="line" style="align-items:center">${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}</div>
+        <div class="small muted">Move to ${h?esc(h.tag+" "+h.name):esc([i.room,i.shelf].filter(Boolean).join(" · ")||"its shelf")}</div></div><button class="btn small" data-write data-act="put-away" data-id="${i.id}">Done</button></div>`;}).join("")}`;}).join("")}
+    ${n>show?`<div class="row"><button class="btn small" data-act="pa-all">Show all ${list.length}</button></div>`:""}</div>`;}
 function doneView(j){const ls=G.linesOf(j.id).filter(l=>l.state!=="left");const miss=ls.filter(l=>l.state==="missing"),dmg=ls.filter(l=>l.state==="damaged");
-  return `<div class="panel"><div class="ptitle"><h2>${j.status==="cancelled"?"Cancelled":"Closed "+fmtDate(j.closed_at)}</h2><span class="small muted">${ls.length} items${miss.length?(showFin()?` · ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} lost`:` · ${miss.length} lost`):""}</span></div>
+  return `${morningCheckHTML(j)}<div class="panel"><div class="ptitle"><h2>${j.status==="cancelled"?"Cancelled":"Closed "+fmtDate(j.closed_at)}</h2><span class="small muted">${ls.length} items${miss.length?(showFin()?` · ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} lost`:` · ${miss.length} lost`):""}</span></div>
     ${ls.map(l=>{const i=G.item(l.item_id);if(!i)return"";return `<div class="row click" data-act="item" data-id="${i.id}">${tagHTML(i)}<div class="grow">${esc(i.name)}<div class="small muted">${l.out_by?"Out: "+esc(G.personName(l.out_by))+" · ":""}${l.wrap_by?"Wrap: "+esc(G.personName(l.wrap_by))+" · ":""}${l.back_by?"Back: "+esc(G.personName(l.back_by)):""}</div></div>${chip(l.state==="returned"?"Returned":l.state==="damaged"?"Damaged":l.state==="missing"?"Missing":l.state,l.state==="returned"?"ok":l.state==="damaged"?"warn":"bad")}</div>`;}).join("")||`<div class="empty">${S.online?"Loading…":"Connect to load this job's items."}</div>`}</div>`;}
 
 /* ---------- gear ---------- */
@@ -322,7 +371,7 @@ function vGear(){
   <div class="toolbar"><input class="input" id="gear-q" data-keep placeholder="Search tag, name, serial, shelf" value="${esc(q)}" aria-label="Search gear">
     <select class="input" data-ui="gearCat" aria-label="Category" style="flex:0 1 170px"><option value="">All categories</option><option value="__cases" ${UI.gearCat==="__cases"?"selected":""}>Cases only</option>${G.CATS.map(c=>`<option ${UI.gearCat===c[0]?"selected":""}>${c[0]}</option>`).join("")}</select>
     <select class="input" data-ui="gearStatus" aria-label="Status" style="flex:0 1 150px"><option value="">Any status</option>${Object.entries(G.STATUS).map(([k,v])=>`<option value="${k}" ${UI.gearStatus===k?"selected":""}>${v[0]}</option>`).join("")}<option value="__nophoto" ${UI.gearStatus==="__nophoto"?"selected":""}>No photo yet (${G.items().filter(i=>!i.photo_path).length})</option></select></div>
-  <div class="panel">${rows.length?rows.slice(0,400).map(i=>{const w=G.whereIs(i);return `<div class="row click" data-act="item" data-id="${i.id}">${thumbHTML(i,true)}<div class="grow" style="display:grid;gap:2px"><div class="t" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}</div>
+  <div class="panel">${rows.length?rows.slice(0,400).map(i=>{const w=G.whereIs(i);return `<div class="row click" data-act="item" data-id="${i.id}">${thumbHTML(i,true)}<div class="grow" style="display:grid;gap:2px"><div class="t" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}</div>
       <div class="small muted">${esc(w.text)}</div></div><div style="display:grid;justify-items:end;gap:3px">${statusChip(i.status)}${showFin()?`<span class="small num muted">${money(G.repl(i))}</span>`:""}</div></div>`;}).join("")
     :`<div class="empty">${G.items().length?"Nothing matches.":"No gear yet."}</div>`}</div>`;}
 let histCache={};
@@ -343,6 +392,7 @@ function vItem(){
     <div class="photo-qr"><div class="qr">${window.qrcode?window.GCLabels.qrSVG("GC:"+i.tag):""}</div><span class="tag ${i.is_case?"case":""}">${esc(i.tag)}</span><span class="small muted">Scan to find this item</span></div></div>
   ${i.removal_requested_at?`<div class="banner"><div class="grow"><b>Removal requested</b> by ${esc(G.personName(i.removal_requested_by)||"crew")} · ${fmtWhen(i.removal_requested_at)}${i.removal_reason?`<br><span class="small">${esc(i.removal_reason)}</span>`:""}</div>${isAdmin()?`<button class="btn small danger" data-act="del-item" data-id="${i.id}" data-confirm="Delete for good?">Approve and delete</button><button class="btn small" data-act="removal-keep" data-id="${i.id}">Keep item</button>`:`<button class="btn small" data-write data-act="removal-keep" data-id="${i.id}">Withdraw request</button>`}</div>`:""}
   <div class="where">${chip("Where",w.kind)}<b>${esc(w.text)}</b></div>
+  ${bagPanelHTML(i)}
   ${i.is_case?`<div class="grid2"><div class="panel"><div class="ptitle"><h2>Lives in this case</h2>${isAdmin()?`<button class="btn small" data-write data-act="case-contents" data-id="${i.id}">Edit</button>`:`<span class="small muted">Fixed contents</span>`}</div>${list(G.caseContents(i.id))||`<div class="empty">No fixed contents.${isAdmin()?" Tap Edit to choose what lives in this case.":""}</div>`}</div>
     <div class="panel"><div class="ptitle"><h2>Packed in it now</h2></div>${list(G.packedIn(i.id))||`<div class="empty">Empty.</div>`}</div></div>`:""}
   <div class="panel pad"><dl class="facts">${[["Brand and model",[i.brand,i.model].filter(Boolean).join(" ")],["Serial",i.serial],["Shelf",[i.room,i.shelf].filter(Boolean).join(" · ")],["Home case",home?home.tag+" "+home.name:""],
@@ -445,9 +495,68 @@ function vPeople(){if(!isAdmin())return `<div class="panel empty">Only admins ca
   <form class="panel pad stack" data-form="access" style="margin-top:14px"><h2>Automatic approval</h2>
     <label class="f">Company email domain<input class="input" name="allowed_domain" value="${esc(S.settings.allowed_domain||"")}" placeholder="kehelmala.com"><span class="hint">People who sign in with an email at this domain become crew straight away. Everyone else waits for you to approve them here.</span></label>
     <div><button class="btn primary">Save</button></div></form>`;}
+/* Counted bags on the item page: the count, and (admins) combining separately tagged identical units into one bag */
+function bagPanelHTML(i){if(!G.v5())return"";const sib=isAdmin()?G.bagSiblings(i):[];const q=G.qtyOf(i);
+  if(q<=1&&!sib.length)return"";
+  return `<div class="panel pad" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div class="grow" style="flex:1 1 240px">
+    ${q>1?`<b>Bag of ${q}.</b> One label for the bag; checks confirm the count.`:""}
+    ${sib.length?`<div class="${q>1?"small muted":""}">${q>1?"":"<b>Bag them up?</b> "}${sib.length} more ${esc(i.name)} ${sib.length>1?"are":"is"} tagged separately (${sib.slice(0,4).map(x=>esc(x.tag)).join(", ")}${sib.length>4?"…":""}). Combine them into one labelled bag or box.</div>`:""}</div>
+    ${sib.length?`<button class="btn" data-write data-act="combine-open" data-id="${i.id}">Combine into a bag</button>`:""}</div>`;}
+function combineModal(){const p=M.comb;const i=G.item(p.id);if(!i){closeModal();return;}const sib=G.bagSiblings(i);const total=G.qtyOf(i)+G.sum(sib.filter(x=>p.sel.has(x.id)),G.qtyOf);
+  openModal(`${mh("Combine into one bag")}<div class="mb"><div>Put these in one bag or box with one label. The other tags are retired, kits that used them now use the bag, and the history stays.</div>
+    <div class="panel"><div class="row">${thumbHTML(i)}${tagHTML(i)}<div class="grow"><b>${esc(i.name)}</b><div class="small muted">Keeps this one${String(i.tag).match(/-\d+$/)?` as ${esc(String(i.tag).replace(/-\d+$/,""))}`:""}</div></div></div>
+      ${sib.map(x=>`<label class="row click" style="cursor:pointer"><input type="checkbox" data-comb="${x.id}" ${p.sel.has(x.id)?"checked":""} style="width:20px;height:20px">${tagHTML(x)}<div class="grow">${esc(x.name)}<div class="small muted">${esc(G.whereIs(x).text)}</div></div></label>`).join("")}</div>
+    <div>Bag of <b>${total}</b>. Print a new label for the bag afterwards.</div></div>
+    <div class="mf"><button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-write data-act="combine-save" ${p.sel.size?"":"disabled"}>Combine ${p.sel.size+1}</button></div>`);}
+/* ---------- monthly audit ----------
+   Go case by case or shelf by shelf. Tick what you can see (or All here), mark what's gone, and anything you find
+   that belongs elsewhere is moved here and shows up on the put-away list. */
+const thisMonth=i=>i&&i.audited_at&&String(i.audited_at).slice(0,10)>=G.auditMonth().start;
+function vAudit(){
+  if(!G.v5())return `<div class="head"><div class="sp"><span class="eyebrow">Audit</span><h1>Monthly audit</h1></div></div><div class="panel empty">The audit needs database update 5. ${isAdmin()?"Run it in Supabase, then reload.":"Ask an admin to run it."}</div>`;
+  if(UI.audit)return auditSheetHTML();
+  const a=G.auditProgress();const mon=G.parseD(a.start).toLocaleDateString(undefined,{month:"long"});
+  const cases=G.items().filter(i=>i.is_case&&i.status!=="retired").sort(G.byTag);
+  const caseDone=c=>{const l=G.caseAuditList(c).filter(i=>!G.jobHolding(i.id));return thisMonth(c)&&l.every(thisMonth);};
+  return `<div class="head"><div class="sp"><span class="eyebrow">Audit · ${esc(mon)}</span><h1>Monthly audit</h1>
+      <div class="small muted">${G.today()>a.due?"Was due on the first Friday, "+fmtDate(a.due):a.isDue?"Due today":"Due on the first Friday, "+fmtDate(a.due)}. Open each case and shelf, tick what's there, and fix anything in the wrong place.</div></div></div>
+  <div class="panel pad stack"><div style="display:flex;justify-content:space-between;gap:10px"><b>${a.done} of ${a.total} items checked this month</b><span class="num">${a.pct}%</span></div>
+    <div class="bar ${a.pct>=100?"ok":""}"><i style="width:${a.pct}%"></i></div>
+    ${scanBarHTML("scan-audit","Scan a case to audit it")}</div>
+  ${G.v5()?putAwayHTML(G.putAwayList(),6):""}
+  <div class="panel" style="margin-top:14px"><div class="ptitle"><h2>Cases</h2><span class="small muted">${cases.filter(caseDone).length}/${cases.length} done</span></div>
+    ${cases.map(c=>{const n=G.caseAuditList(c).length;const done=caseDone(c);const out=G.jobHolding(c.id);
+      return `<div class="row click" data-act="audit-open" data-type="case" data-id="${c.id}">${thumbHTML(c,true)}<div class="grow"><div class="t" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tagHTML(c)}${nameHTML(c)}</div>
+        <div class="small muted">${n} item${n===1?"":"s"}${c.room||c.shelf?" · "+esc([c.room,c.shelf].filter(Boolean).join(" · ")):""}${out?" · out on "+esc(out.name):""}</div></div>${done?chip("Done","ok"):""}</div>`;}).join("")||`<div class="empty">No cases yet.</div>`}</div>
+  <div class="panel" style="margin-top:14px"><div class="ptitle"><h2>Shelves</h2><span class="small muted">Gear that isn't kept in a case</span></div>
+    ${G.shelves().map(([k,n])=>{const l=G.shelfAuditList(k);const d=l.filter(thisMonth).length;
+      return `<div class="row click" data-act="audit-open" data-type="shelf" data-key="${esc(k)}"><div class="grow"><b>${esc(k)}</b><div class="small muted">${n} item${n===1?"":"s"}</div></div>${d===l.length&&l.length?chip("Done","ok"):d?chip(d+"/"+l.length):""}</div>`;}).join("")||`<div class="empty">Everything is kept in cases.</div>`}</div>`;}
+function auditTargetList(){const t=UI.audit;if(!t)return[];const base=t.type==="case"?G.caseAuditList(G.item(t.id)):G.shelfAuditList(t.key);
+  const extra=UI.auditFound.map(G.item).filter(x=>x&&!base.some(b=>b.id===x.id));return [...base,...extra];}
+function auditSheetHTML(){const t=UI.audit;const c=t.type==="case"&&G.item(t.id);if(t.type==="case"&&!c){UI.audit=null;return vAudit();}
+  const list=auditTargetList();const found=new Set(UI.auditFound);
+  const usable=list.filter(i=>!G.jobHolding(i.id)&&i.status!=="lost");const ticked=usable.filter(i=>UI.auditTicks.has(i.id)).length;
+  const row=i=>{const out=G.jobHolding(i.id);const on=UI.auditTicks.has(i.id);const isFound=found.has(i.id);
+    const where=isFound?(i.home_case_id&&G.item(i.home_case_id)?"Normally in "+G.item(i.home_case_id).tag:i.in_case_id&&G.item(i.in_case_id)?"Recorded in "+G.item(i.in_case_id).tag:"Recorded on "+G.shelfKey(i)):"";
+    return `<div class="line ${on?"done":""} ${out||i.status==="lost"?"left":""}">${out||i.status==="lost"?`<span class="tick" aria-hidden="true"></span>`
+      :`<button class="tick" data-write data-act="audit-tick" data-id="${i.id}" aria-pressed="${on}" aria-label="${on?"Seen":"Tick if you can see it"}: ${esc(i.name)}">${CHECK}</button>`}
+      ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}${thisMonth(i)&&!on?chip("Checked "+fmtDate(String(i.audited_at).slice(0,10)),"ok"):""}${isFound?chip("Found here","warn"):""}</div>
+        <div class="small muted">${out?"Out on "+esc(out.name):i.status==="lost"?"Marked missing":where?esc(where)+". Saving moves it here":i.status==="maintenance"?"In repair":""}
+        ${G.qtyOf(i)>1&&!out?` Count: <input class="input count" type="number" min="0" id="au-count-${i.id}" value="${G.qtyOf(i)}" aria-label="How many are in the bag"> of ${G.qtyOf(i)}`:""}</div></div>
+      ${!out&&i.status!=="lost"?`<div class="acts" data-write><button class="btn small danger" data-act="audit-miss" data-id="${i.id}" data-confirm="Mark missing?">Missing</button></div>`:""}</div>`;};
+  const easy=usable.filter(i=>!i.critical&&!UI.auditTicks.has(i.id)).length;
+  return `<div class="head"><div class="sp"><span class="eyebrow"><a href="#audit" data-act="audit-close" style="color:inherit">Audit</a> · ${t.type==="case"?"Case":"Shelf"}</span>
+      <h1>${t.type==="case"?esc(c.tag+" · "+c.name):esc(t.key)}</h1><div class="small muted">Tick everything you can see. Scan anything else you find here: it's moved here and goes on the put-away list.</div></div>
+    <button class="btn small" data-act="audit-close">Back to audit</button></div>
+  <div class="panel pad stack">${scanBarHTML("scan-audit","Scan items to tick them, or anything that shouldn't be here")}
+    ${easy>1?`<div><button class="btn" data-write data-act="audit-all">All here${usable.some(i=>i.critical)?" except critical":""} (${easy})</button></div>`:""}</div>
+  <div class="panel" style="margin-top:14px">${list.map(row).join("")||`<div class="empty">Nothing is recorded here. Scan what you find.</div>`}</div>
+  <div class="footer"><div class="grow"><div class="small"><b>${ticked}</b> of ${usable.length} ticked</div><div class="bar ${ticked===usable.length&&usable.length?"ok":""}"><i style="width:${usable.length?ticked/usable.length*100:0}%"></i></div>
+    <div class="small muted">Anything not ticked stays unchecked for this month, so you can come back to it.</div></div>
+    <button class="btn primary big" data-write data-act="audit-save" ${ticked||(t.type==="case"&&!usable.length)?"":"disabled"}>Save ${ticked||""}</button></div>`;}
 function vMore(){const link=(h,t,s)=>`<a class="row click" href="#${h}" style="text-decoration:none;color:inherit"><div class="grow"><b>${t}</b><div class="small muted">${s}</div></div><span class="muted">›</span></a>`;
   return `<div class="head"><div class="sp"><span class="eyebrow">More</span><h1>${esc(S.me&&S.me.name||"Menu")}</h1></div></div>
-  <div class="panel">${link("kits","Kit assembly","Kits that go out together, with reference photos")}${link("maint","Maintenance","Service schedule and repairs")}${link("labels","Print QR labels","Sticker sheets and label printer rolls")}
+  <div class="panel">${link("kits","Kit assembly","Kits that go out together, with reference photos")}${link("maint","Maintenance","Service schedule and repairs")}${link("audit","Monthly audit","Check cases and shelves; due the first Friday of each month")}${link("labels","Print QR labels","Sticker sheets and label printer rolls")}
     ${isAdmin()?link("people","People","Approve crew and set who's an admin"):""}${link("settings","Settings","Studio name, currency, sync and sign out")}</div>`;}
 function vSettings(){const n=St.pending();
   return `<div class="head"><div class="sp"><span class="eyebrow">Settings</span><h1>Settings</h1></div></div>
@@ -505,6 +614,7 @@ function itemForm(id,base){const i=id?G.fin(G.item(id)):Object.assign({category:
     <datalist id="dl-rooms">${rooms.map(r=>`<option value="${esc(r)}">`).join("")}</datalist><datalist id="dl-shelves">${shelves.map(r=>`<option value="${esc(r)}">`).join("")}</datalist>
     <div class="fg"><label class="f">Brand<input class="input" name="brand" value="${esc(i.brand)}"></label><label class="f">Model<input class="input" name="model" value="${esc(i.model)}"></label><label class="f">Serial number<input class="input" name="serial" value="${esc(i.serial)}"></label></div>
     <label class="chk"><input type="checkbox" name="critical" ${i.critical?"checked":""}><span><b>Critical or easy to forget</b><br><span class="hint">Small parts and cables a shoot can't run without. Flagged on every pull sheet and check-in.</span></span></label>
+    ${isAdmin()&&G.v5()?`<label class="f">Bag or box of identical parts<input class="input" name="qty" type="number" min="1" max="999" value="${esc(G.qtyOf(i)>1?i.qty:"")}" placeholder="Leave blank for a single item" style="max-width:260px"><span class="hint">For a labelled bag of small parts (antennas, hot shoe mounts): how many are in it. Checks then confirm the count instead of scanning each one.</span></label>`:""}
     <div class="fg">${showFin()?`<label class="f">Prices in<select class="input" name="cost_currency"><option value="LKR" ${(i.cost_currency||G.dispCur())==="LKR"?"selected":""}>Rupees (LKR)</option><option value="USD" ${(i.cost_currency||G.dispCur())==="USD"?"selected":""}>US dollars (USD)</option></select><span class="hint">The currency you paid in</span></label>
       <label class="f">Purchase cost<input class="input" name="purchase_cost" type="number" step="0.01" min="0" value="${esc(i.purchase_cost)}"></label>`:""}<label class="f">Purchase date<input class="input" name="purchase_date" type="date" value="${esc(i.purchase_date)}"></label>
       ${showFin()?`<label class="f">Replacement cost<input class="input" name="replacement_cost" type="number" step="0.01" min="0" value="${esc(i.replacement_cost)}"></label>`:""}<label class="f">Supplier<input class="input" name="supplier" value="${esc(i.supplier)}"></label></div>
@@ -523,6 +633,7 @@ function submitItem(f){const fd=new FormData(f);const g=k=>String(fd.get(k)??"")
   const d={name:g("name"),category:g("category"),tag:g("tag").toUpperCase(),brand:g("brand"),model:g("model"),serial:g("serial"),room:g("room"),shelf:g("shelf"),is_case:fd.get("is_case")==="on",home_case_id:g("home_case_id")||null,
     critical:fd.get("critical")==="on",purchase_date:g("purchase_date")||null,supplier:g("supplier"),service_days:n("service_days"),last_serviced:g("last_serviced")||null,notes:g("notes"),companions:M.picker.ids.slice()};
   const err=$("#f-err");if(!d.name){err.textContent="Give the item a name.";return;}if(!d.tag){err.textContent="Give the item a tag.";return;}
+  if(isAdmin()&&G.v5()){const q=n("qty");d.qty=q&&q>1?Math.floor(q):null;}
   // Costs and owner: admins only. With database update 4 they go to the admin-only table; before it (or in demo mode) they stay on the item.
   const finance=showFin()?{cost_currency:g("cost_currency")==="USD"?"USD":"LKR",purchase_cost:n("purchase_cost"),replacement_cost:n("replacement_cost"),owner:g("owner")}:null;
   const toFinTable=finance&&S.mode==="live"&&S.hasFinance;
@@ -536,11 +647,23 @@ function submitItem(f){const fd=new FormData(f);const g=k=>String(fd.get(k)??"")
   const clash=tags.find(t=>G.items().some(i=>String(i.tag).toUpperCase()===t));if(clash){err.textContent=`Tag ${clash} is already used.`;return;}
   tags.forEach((tag,ix)=>{const r=St.insert("items",Object.assign({},d,{tag,serial:ix?"":d.serial,status:"available",in_case_id:d.home_case_id}));saveFin(r.id);St.log("created",{item_id:r.id});});
   toast(copies>1?`Added ${copies} × ${d.name}`:`Added ${d.tag}`,"ok");closeModal();}
-function kitForm(id,base){const k=id?S.kits.get(id):Object.assign({name:"",tag:G.nextKitTag(),description:"",item_ids:[]},base||{});M.kind="kit";M.id=id||null;M.picker={ids:(k.item_ids||[]).slice(),q:""};
+/* Kit packing plan: where each rigged part travels back after the shoot (a lens that's on the camera goes in the camera case).
+   Only the cases in the kit are offered; "its home case" is the default and needs no setting. */
+function packPlanHTML(){if(!G.v5())return"";const ids=M.picker.ids.map(G.item).filter(Boolean);const cases=ids.filter(i=>i.is_case);const parts=ids.filter(i=>!i.is_case);
+  if(!parts.length)return"";
+  if(!cases.length)return `<div class="hint">Packing plan: add the case the rig travels back in (for example the camera case) to choose where each part goes after the shoot.</div>`;
+  return `<div style="display:grid;gap:6px"><span class="eyebrow">Packing plan</span><span class="hint">Where each part goes when the rig is packed down. Packing it there at wrap isn't flagged as the wrong case, and the put-away list sends it home afterwards.</span>
+    <div class="panel">${parts.map(i=>{const h=i.home_case_id&&G.item(i.home_case_id);const v=M.plan[i.id]||"";
+      return `<div class="row">${thumbHTML(i)}${tagHTML(i)}<div class="grow">${esc(i.name)}</div><select class="input" style="width:auto;max-width:52%" data-plan="${i.id}" aria-label="Packs into">
+        <option value="">${h?"Its home case ("+esc(h.tag)+")":"Its usual place"}</option>${cases.filter(c=>c.id!==i.home_case_id).map(c=>`<option value="${c.id}" ${v===c.id?"selected":""}>Packs into ${esc(c.tag)} ${esc(c.name)}</option>`).join("")}
+        <option value="loose" ${v==="loose"?"selected":""}>Travels loose</option></select></div>`;}).join("")}</div></div>`;}
+function rerenderPackPlan(){const el=$("#packplan");if(el)el.innerHTML=packPlanHTML();}
+function kitForm(id,base){const k=id?S.kits.get(id):Object.assign({name:"",tag:G.nextKitTag(),description:"",item_ids:[]},base||{});M.kind="kit";M.id=id||null;M.picker={ids:(k.item_ids||[]).slice(),q:""};M.plan=Object.assign({},k.pack_plan||{});
   openModal(`${mh(id?"Edit kit":"New kit")}<form data-form="kit" autocomplete="off"><div class="mb">
     <div class="fg"><label class="f">Kit name *<input class="input" name="name" required value="${esc(k.name)}" placeholder="e.g. A-cam FX6 documentary" autofocus></label><label class="f">Kit tag<input class="input" name="tag" value="${esc(k.tag||"")}"></label></div>
     <label class="f">What it's for<input class="input" name="description" value="${esc(k.description)}"></label>
-    <div style="display:grid;gap:6px"><span class="eyebrow">Contents</span><span class="hint">Add cases to bring everything that lives in them. Each item's "always goes out with" gear comes too.</span><div id="picker">${pickerHTML()}</div></div><div class="small" id="f-err" style="color:var(--bad)"></div></div>
+    <div style="display:grid;gap:6px"><span class="eyebrow">Contents</span><span class="hint">Add cases to bring everything that lives in them. Each item's "always goes out with" gear comes too.</span><div id="picker">${pickerHTML()}</div></div>
+    <div id="packplan">${packPlanHTML()}</div><div class="small" id="f-err" style="color:var(--bad)"></div></div>
     <div class="mf">${id&&isAdmin()?`<button type="button" class="btn danger" data-act="del-kit" data-id="${id}" data-confirm="Delete this kit?">Delete</button><span style="flex:1"></span>`:""}<button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save kit</button></div></form>`);}
 /* Item picker for maintenance: type a tag, name or serial (or scan a label into the box), then tap the match. */
 function mpickHTML(){const p=M.mpick;const sel=p.id&&G.item(p.id);
@@ -608,7 +731,7 @@ function caseCheckModal(){const p=M.ccheck;const job=S.jobs.get(p.job);const c=G
   const row=l=>{const i=G.item(l.item_id);const done=l.state==="packed";const on=done||p.ticked.has(l.id);
     return `<div class="line ${on?"done":""}">${done?`<span class="tick" aria-pressed="true" title="Already packed">${CHECK}</span>`
       :`<button type="button" class="tick" data-act="cc-tick" data-id="${l.id}" aria-pressed="${on}" aria-label="${on?"Ticked":"Tick"}: ${esc(i.name)}">${CHECK}</button>`}
-      ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}<b>${esc(i.name)}</b>${i.critical?`<span class="crit">Critical</span>`:""}</div>
+      ${thumbHTML(i)}<div class="grow"><div class="t">${tagHTML(i)}${nameHTML(i)}${i.critical?`<span class="crit">Critical</span>`:""}</div>
       <div class="small muted">${done?"Already packed"+(l.note===CASE_NOTE?" by case check":" (scanned)"):i.critical?"Critical: look for it and tick it yourself":"Lives in this case"}</div></div></div>`;};
   openModal(`${mh("Check what's in "+esc(c.tag))}<div class="mb">
     <div class="row" style="padding:0;border:0">${thumbHTML(c)}<div class="grow"><b>${esc(c.name)}</b><div class="small muted">Open the case and look. Tick each item you can see, or tap All here once you've checked everything is in. Anything not here stays on Still to pack, so you can find it or mark it missing.</div></div></div>
@@ -642,11 +765,25 @@ function importModal(){const I=M.imp;
 
 /* ---------- scanner overlay ---------- */
 let scanCtx=null;
+/* morning check by scanning: an item waiting for its check is confirmed as here */
+function checkScan(j,c){const f=G.findCode(c);const l=f&&f.type==="item"&&G.pendingLines(j.id).find(x=>x.item_id===f.obj.id);
+  if(!l)return null;G.verifyLine(j,l,"ok","",countFrom("mc-count-",l.id));return{ok:true,kind:"ok",msg:`Checked: ${f.obj.tag} ${f.obj.name} is here`};}
+/* audit by scanning: a case opens its audit; an item is ticked, or added as found here */
+function auditScan(c){const f=G.findCode(c);if(!f||f.type!=="item")return{ok:false,msg:f?"That's a kit label. Scan a case or an item.":`No gear matches "${G.cleanCode(c)}"`};const i=f.obj;
+  if(!UI.audit){if(i.is_case){UI.audit={type:"case",id:i.id};UI.auditTicks=new Set();UI.auditFound=[];return{ok:true,kind:"ok",msg:`Auditing ${i.tag}. Tick or scan what's inside`};}
+    const home=i.in_case_id||i.home_case_id;UI.audit=home&&G.item(home)?{type:"case",id:home}:{type:"shelf",key:G.shelfKey(i)};UI.auditTicks=new Set([i.id]);UI.auditFound=[];
+    return{ok:true,kind:"ok",msg:`${i.tag} ticked. Auditing ${UI.audit.type==="case"?G.item(home).tag:UI.audit.key}`};}
+  if(UI.audit.type==="case"&&i.id===UI.audit.id)return{ok:true,kind:"info",msg:"That's this case"};
+  if(G.jobHolding(i.id))return{ok:false,msg:`${i.tag} is out on ${G.jobHolding(i.id).name}`};
+  const inList=auditTargetList().some(x=>x.id===i.id);if(!inList)UI.auditFound.push(i.id);UI.auditTicks.add(i.id);
+  return{ok:true,kind:inList?"ok":"bad",msg:inList?`${i.tag} ticked`:`${i.tag} found here. It's recorded somewhere else; saving moves it here`};}
 function contextScan(){
+  if(UI.v==="audit"&&canWrite()&&G.v5())return{title:UI.audit?"Audit: "+(UI.audit.type==="case"?(G.item(UI.audit.id)||{}).tag:UI.audit.key):"Audit",fn:c=>{const r=auditScan(c);schedule();return r;}};
+  if(UI.v==="job"){const j=S.jobs.get(UI.id);if(j&&canWrite()&&G.pendingLines(j.id).length&&modeFor(j)==="done")return{title:"Morning check: "+j.name,fn:c=>checkScan(j,c)||{ok:false,msg:`${G.cleanCode(c)} isn't waiting for a check on this job`}};}
   if(UI.v==="job"){const j=S.jobs.get(UI.id);if(j&&canWrite()){const m=modeFor(j);
     if(m==="pull")return{title:"Pull: "+j.name,fn:c=>{const r=G.pullScan(j,c);return r;}};
     if(m==="wrap")return{title:"Wrap: "+j.name,fn:c=>{const r=G.wrapScan(j,c,UI.wrapCase[j.id]);if(r.setCase){UI.wrapCase[j.id]=r.setCase;LSx.set("gc-wrapcase",UI.wrapCase);}return r;}};
-    if(m==="studio")return{title:"Check in: "+j.name,fn:c=>G.studioScan(j,c)};}}
+    if(m==="studio")return{title:"Drop-off: "+j.name,fn:c=>checkScan(j,c)||G.studioScan(j,c)};}}
   return{title:"Find gear",fn:c=>{const f=G.findCode(c);if(!f)return{ok:false,msg:`No gear matches "${G.cleanCode(c)}"`};
     if(f.type==="kit")return{ok:true,msg:"Kit: "+f.obj.name,kind:"ok",close:()=>go("kits")};
     const w=G.whereIs(f.obj);return{ok:true,kind:"ok",msg:`${f.obj.tag} ${f.obj.name}: ${w.text}`,close:()=>go("item-"+f.obj.id)};}};}
@@ -673,6 +810,8 @@ async function removeExamples(){["job_lines","jobs","maintenance","kits"].forEac
   G.items().filter(i=>i.example).sort((a,b)=>(a.is_case?1:0)-(b.is_case?1:0)).forEach(i=>St.remove("items",i.id));toast("Example data removed","ok");}
 function download(name,text){const blob=new Blob([text],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
 function lineById(id){return S.job_lines.get(id);}
+/* the count typed for a bag of parts, if there is one on screen */
+function countFrom(prefix,id){const el=document.getElementById(prefix+id);return el&&el.value!==""&&el.value!=null?el.value:null;}
 document.addEventListener("click",e=>{
   const t=e.target.closest("[data-act]");if(!t)return;const a=t.dataset.act,id=t.dataset.id;
   if(t.dataset.confirm&&!t.classList.contains("armed")){e.preventDefault();const txt=t.textContent;t.classList.add("armed");t.textContent=t.dataset.confirm+" Tap again";setTimeout(()=>{if(t.isConnected){t.classList.remove("armed");t.textContent=txt;}},4000);return;}
@@ -734,6 +873,33 @@ document.addEventListener("click",e=>{
     case"studio-dmg":noteForm("What's damaged?","It goes out of service and a repair record opens in Maintenance.","studio-dmg",{id});return;
     case"studio-miss":{const l=lineById(id);if(l&&job)G.checkInLine(job,l,"missing");break;}
     case"close-job":if(job&&G.closeJob(job)){const miss=G.linesOf(job.id).filter(l=>l.state==="missing");toast(miss.length?(showFin()?`Closed. ${miss.length} missing, ${money(G.sum(miss,l=>G.repl(G.item(l.item_id))))} to replace.`:`Closed. ${miss.length} missing.`):"Closed. Everything came back.",miss.length?"bad":"ok");}break;
+    /* drop-off, morning check, put-away */
+    case"dropoff-case":{const c=G.item(id);if(!c||!job)break;const r=G.dropOffCase(job,c);St.log("ticked by hand",{item_id:c.id,job_id:job.id,note:"Drop-off, case label not scanned"});
+      toast(`Back in: ${c.tag}`+(r.back>1?` with ${r.back-1} item${r.back>2?"s":""} inside`:"")+(r.verify?`. ${r.verify} go on the morning check`:""),"ok");break;}
+    case"mc-ok":{const l=lineById(id);const j2=l&&S.jobs.get(l.job_id);if(!l||!j2)break;G.verifyLine(j2,l,"ok","",countFrom("mc-count-",id));break;}
+    case"mc-miss":{const l=lineById(id);const j2=l&&S.jobs.get(l.job_id);if(!l||!j2)break;G.verifyLine(j2,l,"missing");toast(`${(G.item(l.item_id)||{}).tag} marked missing, against ${j2.name}`,"bad");break;}
+    case"mc-dmg":noteForm("What's damaged?","It goes out of service and a repair record opens in Maintenance.","mc-dmg",{id});return;
+    case"mc-all":{const j2=S.jobs.get(t.dataset.jid);if(!j2)break;const cid=t.dataset.case;let n=0;
+      G.pendingLines(j2.id).forEach(l=>{const i=G.item(l.item_id);if(!i||i.critical||(i.in_case_id||"none")!==cid)return;G.verifyLine(j2,l,"ok","",countFrom("mc-count-",l.id));n++;});
+      toast(`${n} confirmed`+(G.pendingLines(j2.id).some(l=>(G.item(l.item_id)||{}).in_case_id===cid||cid==="none")?". Critical items still need their own tap":""),"ok");break;}
+    case"put-away":{G.putAway(G.item(id));break;}
+    case"put-away-all":{const list=G.putAwayList().filter(i=>i.in_case_id===t.dataset.case);list.forEach(G.putAway);toast(`${list.length} put away`,"ok");break;}
+    case"pa-all":UI.paAll=true;break;
+    /* audit */
+    case"audit-open":{UI.audit=t.dataset.type==="case"?{type:"case",id}:{type:"shelf",key:t.dataset.key};UI.auditTicks=new Set();UI.auditFound=[];UI.inputs["scan-audit"]="";if(UI.v!=="audit"){go("audit");return;}window.scrollTo(0,0);break;}
+    case"audit-close":{e.preventDefault&&e.preventDefault();UI.audit=null;UI.auditTicks=new Set();UI.auditFound=[];if(UI.v!=="audit"){go("audit");return;}break;}
+    case"audit-tick":{const s=UI.auditTicks;s.has(id)?s.delete(id):s.add(id);break;}
+    case"audit-all":{auditTargetList().forEach(i=>{if(!i.critical&&!G.jobHolding(i.id)&&i.status!=="lost")UI.auditTicks.add(i.id);});break;}
+    case"audit-miss":{const i=G.item(id);if(i){G.auditItem(i,"missing");UI.auditTicks.delete(id);toast(`${i.tag} marked missing`,"bad");}break;}
+    case"audit-save":{const a=UI.audit;if(!a)break;const c=a.type==="case"&&G.item(a.id);const found=new Set(UI.auditFound);let n=0,moved=0;
+      auditTargetList().forEach(i=>{if(!UI.auditTicks.has(i.id))return;const move=found.has(i.id);
+        G.auditItem(i,"ok",countFrom("au-count-",i.id),move?(c?c.id:null):undefined);n++;if(move)moved++;});
+      if(c&&!G.jobHolding(c.id))G.auditItem(c,"ok");
+      UI.audit=null;UI.auditTicks=new Set();UI.auditFound=[];toast(`${n} checked`+(moved?`. ${moved} moved here; they're on the put-away list`:""),"ok");break;}
+    /* counted bags */
+    case"combine-open":{if(!isAdmin())return;const i=G.item(id);if(!i)return;M.comb={id,sel:new Set(G.bagSiblings(i).map(x=>x.id))};combineModal();return;}
+    case"combine-save":{if(!isAdmin()||!M.comb)return;const i=G.item(M.comb.id);const r=G.combineIntoBag(i,[...M.comb.sel]);closeModal();
+      toast(r.ok?`Combined: ${r.tag} is now a bag of ${r.qty}. Print a new label for it.`:r.msg,r.ok?"ok":"bad");break;}
     case"add-item":itemForm();return;
     case"edit-item":itemForm(id);return;
     case"dup-item":{const s=showFin()?G.fin(G.item(id)):G.item(id);const b=Object.assign({},s);["id","tag","serial","example","created_at","updated_at","in_case_id","status"].forEach(k=>delete b[k]);b.tag=G.nextTag(s.category);itemForm(null,b);return;}
@@ -746,8 +912,8 @@ document.addEventListener("click",e=>{
       openModal(`${mh("What lives in "+esc(c.tag))}<form data-form="case-contents" autocomplete="off"><div class="mb"><div>${esc(c.name)}. Items here are its fixed contents: scanning the case on a pull sheet adds them, and packing them anywhere else at wrap is flagged.</div>
         <div style="display:grid;gap:6px"><span class="eyebrow">Contents</span><span class="hint">Search by tag or name, or scan a label into the box. Adding an item that lives in another case moves it here.</span><div id="picker">${pickerHTML()}</div></div></div>
         <div class="mf"><button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save contents</button></div></form>`);return;}
-    case"pick-add":M.picker.ids.push(id);M.picker.q="";rerenderPicker();return;
-    case"pick-rm":M.picker.ids=M.picker.ids.filter(x=>x!==id);rerenderPicker();return;
+    case"pick-add":M.picker.ids.push(id);M.picker.q="";rerenderPicker();if(M.kind==="kit")rerenderPackPlan();return;
+    case"pick-rm":M.picker.ids=M.picker.ids.filter(x=>x!==id);if(M.plan)delete M.plan[id];rerenderPicker();if(M.kind==="kit")rerenderPackPlan();return;
     case"add-maint":closeModal();maintForm(null,t.dataset.item,t.dataset.type);return;
     case"edit-maint":if(e.target.closest("[data-act='done-maint']"))return;maintForm(id);return;
     case"done-maint":{e.stopPropagation();const r=S.maintenance.get(id);if(r){const back=G.finishMaint(r);toast(back?"Done. Back in stock.":"Marked done","ok");}break;}
@@ -807,6 +973,8 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.dataset.label){if(t.checked)UI.labelSel.add(t.dataset.label);else UI.labelSel.delete(t.dataset.label);render();return;}
   if(t.dataset.swap&&t.value){const l=lineById(t.dataset.swap);const n=G.item(t.value);if(l&&n){const old=G.item(l.item_id);St.patch("job_lines",l.id,{item_id:n.id,state:"planned"});toast(`Swapped ${old.tag} for ${n.tag}`,"ok");}return;}
   if(t.dataset.reason){St.patch("job_lines",t.dataset.reason,{reason:t.value});return;}
+  if(t.dataset.plan&&M.plan){if(t.value)M.plan[t.dataset.plan]=t.value;else delete M.plan[t.dataset.plan];return;}
+  if(t.dataset.comb&&M.comb){if(t.checked)M.comb.sel.add(t.dataset.comb);else M.comb.sel.delete(t.dataset.comb);combineModal();return;}
   if(t.dataset.role){St.setRole(t.dataset.role,t.value).then(r=>toast(r.ok?"Access updated":"Couldn't change access: "+r.message,r.ok?"ok":"bad"));return;}
   if(t.id==="f-cat"&&M.kind==="item"&&!M.id){const tg=$("#f-tag");if(tg)tg.value=G.nextTag(t.value);const cs=document.querySelector("[name=is_case]");if(cs&&t.value==="Case")cs.checked=true;return;}
   if(t.id==="imp-file"&&t.files&&t.files[0]){const file=t.files[0];const I=M.imp;
@@ -841,6 +1009,7 @@ document.addEventListener("submit",e=>{const f=e.target;const k=f.dataset.form;i
     closeModal();toast(added||removed?`Saved: ${added} added, ${removed} removed`:"No changes","ok");}
   if(k==="item")submitItem(f);
   if(k==="kit"){if(!g("name")){$("#f-err").textContent="Name the kit.";return;}const d={name:g("name"),tag:g("tag").toUpperCase()||null,description:g("description"),item_ids:M.picker.ids.slice()};
+    if(G.v5()){const pp={};Object.entries(M.plan||{}).forEach(([iid,v])=>{if(v&&d.item_ids.includes(iid))pp[iid]=v;});d.pack_plan=pp;}
     if(d.tag&&[...S.kits.values()].some(x=>x.id!==M.id&&x.tag===d.tag)){$("#f-err").textContent=`Tag ${d.tag} is already used.`;return;}
     if(M.id)St.patch("kits",M.id,d);else St.insert("kits",d);closeModal();toast("Kit saved","ok");}
   if(k==="maint"){if(!g("item_id")){ // Enter in the search box (or a USB scanner) picks the match instead of saving
@@ -850,6 +1019,7 @@ document.addEventListener("submit",e=>{const f=e.target;const k=f.dataset.form;i
     else{const r=St.insert("maintenance",Object.assign({},d,{status:"open"}));if(d.status==="done")G.finishMaint(r);else if(fd.get("oos")==="on"){const it=G.item(d.item_id);if(it&&it.status==="available")St.patch("items",it.id,{status:"maintenance"});}}
     closeModal();toast("Saved","ok");}
   if(k==="wrap-dmg"){const l=lineById(f.dataset.id);const j=l&&S.jobs.get(l.job_id);if(l&&j)G.wrapMark(j,l,"damaged",g("note"));closeModal();toast("Marked damaged","bad");}
+  if(k==="mc-dmg"){const l=lineById(f.dataset.id);const j=l&&S.jobs.get(l.job_id);if(l&&j)G.verifyLine(j,l,"damaged",g("note"));closeModal();toast("Repair record opened","bad");}
   if(k==="studio-dmg"){const l=lineById(f.dataset.id);const j=l&&S.jobs.get(l.job_id);if(l&&j)G.checkInLine(j,l,"damaged",g("note"));closeModal();toast("Repair record opened","bad");}
   if(k==="me"){St.renameMe(g("name"));toast("Saved","ok");}
   if(k==="studio"){const rt=g("usd_rate");if(rt&&!(Number(rt)>0)){toast("The exchange rate must be a number above 0","bad");return;}

@@ -145,7 +145,8 @@ function confirmOut(job){
     St.patch("job_lines",l.id,{state:"out",out_by:me(),out_at:at});
     const onJobCase=i.home_case_id&&sm.going.some(x=>x.item_id===i.home_case_id);
     St.patch("items",i.id,{status:"out",in_case_id:onJobCase?i.home_case_id:null});
-    St.log("out",{item_id:i.id,job_id:job.id,case_id:onJobCase?i.home_case_id:null});});
+    St.log("out",{item_id:i.id,job_id:job.id,case_id:onJobCase?i.home_case_id:null});
+    if(v5())settlePending(i.id,"Seen at the next pull");});
   St.patch("jobs",job.id,{status:"out",out_at:at});
   return true;
 }
@@ -163,10 +164,10 @@ function addCaseAtWrap(job,c){const why=caseUsable(job,c);if(why)return{ok:false
 /* Case check: for a case with fixed contents, tick off what lives in it in one go instead of scanning each item.
    Only items whose home is this case are offered; critical ones are ticked one by one in the app; studio check-in stays item by item. */
 const CASE_CHECK_NOTE="Confirmed by case check";
-function caseCheckLines(job,caseId){return linesOf(job.id).filter(l=>{const i=item(l.item_id);return i&&i.home_case_id===caseId&&(l.state==="out"||(l.state==="packed"&&l.packed_case_id===caseId));})
+function caseCheckLines(job,caseId){return linesOf(job.id).filter(l=>{const i=item(l.item_id);return i&&travelCase(job,i)===caseId&&(l.state==="out"||(l.state==="packed"&&l.packed_case_id===caseId));})
   .sort((a,b)=>byTag(item(a.item_id),item(b.item_id)));}
 function confirmCase(job,caseId,lineIds){const c=item(caseId);if(!c||!c.is_case)return{ok:false,msg:"Not a case"};
-  const ok=(lineIds||[]).map(id=>S.job_lines.get(id)).filter(l=>l&&l.job_id===job.id&&l.state==="out"&&item(l.item_id)&&item(l.item_id).home_case_id===caseId);
+  const ok=(lineIds||[]).map(id=>S.job_lines.get(id)).filter(l=>l&&l.job_id===job.id&&l.state==="out"&&item(l.item_id)&&travelCase(job,item(l.item_id))===caseId);
   if(!ok.length)return{ok:true,n:0};
   const cl=lineFor(job.id,caseId);
   if(!cl){const r=addCaseAtWrap(job,c);if(!r.ok)return r;}
@@ -192,7 +193,7 @@ function wrapScan(job,code,currentCaseId){ // returns {ok,msg,kind,setCase}
   St.patch("job_lines",l.id,{state:"packed",packed_case_id:currentCaseId,wrap_by:me(),wrap_at:St.nowISO()});
   St.patch("items",i.id,{in_case_id:currentCaseId});
   St.log("packed",{item_id:i.id,job_id:job.id,case_id:currentCaseId});
-  const wrong=i.home_case_id&&i.home_case_id!==currentCaseId?item(i.home_case_id):null;
+  const wrong=i.home_case_id&&!rightCase(job,i,currentCaseId)?item(i.home_case_id):null;
   return{ok:true,kind:wrong?"bad":"ok",msg:`${i.tag} ${i.name} packed in ${c?c.tag:"case"}`,warn:wrong?`${i.tag} normally lives in ${wrong.tag} ${wrong.name}`:null};
 }
 function wrapMark(job,l,state,note){ // loose, damaged, missing, or back to out (undo)
@@ -211,21 +212,100 @@ function studioScan(job,code){
   if(f.type==="kit")return{ok:false,msg:"That's a kit label. Scan the items one by one."};
   const i=f.obj;const l=lineFor(job.id,i.id);
   if(!l){const other=jobHolding(i.id);return{ok:false,msg:other?`${i.tag} belongs to ${other.name}`:`${i.tag} isn't on this job`};}
+  if(i.is_case){ // drop-off: the case brings back everything in it
+    if(l.back_at&&!casePackedLines(job,i.id).length&&!(v5()&&caseExpectedLines(job,i.id).length))return{ok:true,kind:"info",msg:`${i.tag} is already checked in`};
+    const r=dropOffCase(job,i);const inside=r.back-(l.back_at&&r.back?0:1);
+    return{ok:true,kind:"ok",msg:`Back in: ${i.tag} ${i.name}`+(inside>0?` with ${inside} item${inside>1?"s":""} inside`:"")+(r.verify?`. ${r.verify} weren't checked at wrap, so they're on tomorrow's morning check`:"")};}
   if(l.back_at)return{ok:true,kind:"info",msg:`${i.tag} is already checked in`};
   checkInLine(job,l,l.state==="damaged"?"damaged":"returned",l.note);
-  let msg=`Back in: ${i.tag} ${i.name}`;
-  if(i.is_case){const inside=packedIn(i.id).filter(x=>{const xl=lineFor(job.id,x.id);return xl&&!xl.back_at;});if(inside.length)msg+=`. Now scan the ${inside.length} item${inside.length>1?"s":""} packed in it`;}
+  const msg=`Back in: ${i.tag} ${i.name}`;
   return{ok:true,kind:l.state==="damaged"?"bad":"ok",msg:msg+(l.state==="damaged"?" (reported damaged at wrap)":"")};
 }
-function checkInLine(job,l,state,note){
+/* opts.inCase: where the item physically is now (default: its home case). opts.verify: "pending" when nobody looked inside the case yet. */
+function checkInLine(job,l,state,note,opts){opts=opts||{};
   const i=item(l.item_id);const at=St.nowISO();
   const patch={state,back_by:me(),back_at:state==="missing"?null:at,note:note||l.note||""};
+  if(opts.verify&&v5())patch.verify=opts.verify;
   if(state==="damaged"&&i&&!l.maint_id){const m=St.insert("maintenance",{item_id:i.id,date:today(),type:"Repair",description:note||l.note||("Came back damaged from "+job.name),status:"open",job_id:job.id});patch.maint_id=m.id;}
   St.patch("job_lines",l.id,patch);
   if(i){const status={returned:"available",damaged:"maintenance",missing:"lost"}[state];
-    St.patch("items",i.id,{status,in_case_id:state==="missing"?null:(i.home_case_id||null)});
-    St.log(state==="returned"?"returned":state,{item_id:i.id,job_id:job.id,note:note||""});}
+    const where=state==="missing"?null:("inCase" in opts?opts.inCase:(i.home_case_id||null));
+    St.patch("items",i.id,{status,in_case_id:where});
+    St.log(state==="returned"?"returned":state,{item_id:i.id,job_id:job.id,case_id:opts.inCase||null,note:opts.logNote||note||""});}
 }
+
+/* ---------- database update 5: drop-off, morning check, packing plans, audit, counted bags ----------
+   Before update 5 the new fields can't be saved, so the app keeps item-by-item check-in for cases nobody packed at wrap. */
+const v5=()=>S.mode==="demo"||!!S.hasV5;
+const qtyOf=i=>i&&num(i.qty)>1?num(i.qty):1;
+
+/* Kit packing plan: the case each kit item travels back in (a rigged lens goes in the camera case, say).
+   "loose" = travels loose. No plan = its home case. */
+function planFor(job,itemId){for(const kid of (job&&job.kit_ids)||[]){const k=S.kits.get(kid);const p=k&&k.pack_plan&&k.pack_plan[itemId];if(p)return p;}return null;}
+function travelCase(job,i){if(!i)return null;const p=planFor(job,i.id);if(p)return p==="loose"?null:(item(p)?p:i.home_case_id||null);return i.home_case_id||null;}
+function rightCase(job,i,caseId){return caseId===i.home_case_id||caseId===travelCase(job,i);}
+
+/* Drop-off: scan a crate and everything in it comes back with it.
+   Packed at wrap = someone already looked, so it's checked in. Not packed at wrap = checked in "to verify" for the morning check. */
+function casePackedLines(job,caseId){return linesOf(job.id).filter(l=>l.packed_case_id===caseId&&l.state==="packed"&&!l.back_at);}
+function caseExpectedLines(job,caseId){return linesOf(job.id).filter(l=>{const i=item(l.item_id);return i&&!l.back_at&&l.state==="out"&&!i.is_case&&travelCase(job,i)===caseId;});}
+function dropOffCase(job,c,seen){seen=seen||new Set();if(seen.has(c.id))return{back:0,verify:0};seen.add(c.id);let back=0,verify=0;
+  const cl=lineFor(job.id,c.id);if(cl&&!cl.back_at){checkInLine(job,cl,cl.state==="damaged"?"damaged":"returned",cl.note,{inCase:c.home_case_id||null});back++;}
+  casePackedLines(job,c.id).forEach(l=>{const i=item(l.item_id);if(!i)return;
+    checkInLine(job,l,"returned",l.note,{inCase:c.id,logNote:"Checked in with "+c.tag});back++;
+    if(i.is_case){const r=dropOffCase(job,i,seen);back+=r.back;verify+=r.verify;}});
+  if(v5())caseExpectedLines(job,c.id).forEach(l=>{checkInLine(job,l,"returned",l.note,{inCase:c.id,verify:"pending",logNote:"Came back in "+c.tag+", not checked at wrap"});back++;verify++;});
+  return{back,verify};}
+
+/* Morning check: open each case that came back unchecked and confirm what's inside. */
+function pendingLines(jobId){return [...S.job_lines.values()].filter(l=>l.verify==="pending"&&(!jobId||l.job_id===jobId));}
+function checkJobs(){const ids=new Set(pendingLines().map(l=>l.job_id));return [...ids].map(id=>S.jobs.get(id)).filter(Boolean);}
+function verifyLine(job,l,result,note,count){const i=item(l.item_id);const at=St.nowISO();
+  const patch={verify:result,verify_by:me(),verify_at:at};
+  if(result==="missing"){patch.state="missing";patch.back_at=null;if(i){St.patch("items",i.id,{status:"lost",in_case_id:null});}
+    St.log("missing",{item_id:l.item_id,job_id:job.id,note:note||"Not in its case at the morning check"});}
+  else if(result==="damaged"){patch.state="damaged";if(i&&!l.maint_id){const m=St.insert("maintenance",{item_id:i.id,date:today(),type:"Repair",description:note||("Found damaged after "+job.name),status:"open",job_id:job.id});patch.maint_id=m.id;}
+    if(i)St.patch("items",i.id,{status:"maintenance"});St.log("damaged",{item_id:l.item_id,job_id:job.id,note:note||"Found at the morning check"});}
+  else{St.log("checked",{item_id:l.item_id,job_id:job.id,note:"Morning check"});if(i)countBag(i,count,job);}
+  St.patch("job_lines",l.id,patch);}
+/* gear seen again (pulled for the next job, or found in an audit) settles any check still waiting */
+function settlePending(itemId,how){pendingLines().filter(l=>l.item_id===itemId).forEach(l=>St.patch("job_lines",l.id,{verify:"ok",verify_by:me(),verify_at:St.nowISO(),note:(l.note?l.note+". ":"")+how}));}
+
+/* Put away: gear back in the studio but not in its own place (a rigged part in the camera case, a cable in the wrong bag). */
+function putAwayList(){return items().filter(i=>i.status==="available"&&!jobHolding(i.id)&&i.in_case_id&&i.in_case_id!==(i.home_case_id||null)).sort(byTag);}
+function putAway(i){if(!i)return;const home=i.home_case_id||null;St.patch("items",i.id,{in_case_id:home});
+  St.log("put away",{item_id:i.id,case_id:home,note:home?"Back in "+(item(home)||{}).tag:"Back on its shelf"});}
+
+/* Counted bags and boxes: one label for a bag of identical small parts. qty is how many are in it. */
+function countBag(i,count,job){if(!i||num(i.qty)<=1||count==null||count==="")return;const c=Math.max(0,Math.floor(num(count)));if(c===num(i.qty))return;
+  St.patch("items",i.id,{qty:c});St.log(c<num(i.qty)?"count short":"count changed",{item_id:i.id,job_id:job?job.id:null,note:`${num(i.qty)} → ${c} in the bag`});}
+function bagSiblings(i){if(!i)return[];const base=String(i.tag).replace(/-\d+$/,"");
+  return items().filter(x=>x.id!==i.id&&x.status!=="retired"&&norm(x.name)===norm(i.name)&&String(x.tag).replace(/-\d+$/,"")===base).sort(byTag);}
+function combineIntoBag(i,ids){if(!i)return{ok:false,msg:"Item not found"};const others=ids.map(item).filter(x=>x&&x.id!==i.id);
+  const busy=[i,...others].find(x=>jobHolding(x.id)||x.status!=="available");if(busy)return{ok:false,msg:`${busy.tag} isn't in the studio. Combine once everything is back.`};
+  const qty=qtyOf(i)+sum(others,qtyOf);const base=String(i.tag).replace(/-\d+$/,"");const tagFree=!items().some(x=>x.id!==i.id&&!others.includes(x)&&String(x.tag).toUpperCase()===base.toUpperCase());
+  St.patch("items",i.id,Object.assign({qty},tagFree&&base!==i.tag?{tag:base}:{}));
+  const gone=new Set(others.map(x=>x.id));
+  others.forEach(x=>{St.patch("items",x.id,{status:"retired",notes:((x.notes||"")+(x.notes?". ":"")+"Combined into "+(tagFree?base:i.tag)).trim()});St.log("combined",{item_id:x.id,note:"Into "+(tagFree?base:i.tag)});});
+  [...S.kits.values()].forEach(k=>{if((k.item_ids||[]).some(id=>gone.has(id))){const ids2=[...new Set(k.item_ids.map(id=>gone.has(id)?i.id:id))];St.patch("kits",k.id,{item_ids:ids2});}});
+  items().forEach(x=>{if((x.companions||[]).some(id=>gone.has(id))){St.patch("items",x.id,{companions:[...new Set(x.companions.map(id=>gone.has(id)?i.id:id))].filter(id=>id!==x.id)});}});
+  St.log("combined",{item_id:i.id,note:`Bag of ${qty}`});return{ok:true,qty,tag:tagFree?base:i.tag};}
+
+/* Monthly audit, due on the first Friday of each month. Audited = someone saw it in its place this month. */
+function firstFriday(y,m){const d=new Date(y,m,1);while(d.getDay()!==5)d.setDate(d.getDate()+1);return iso(d);}
+function auditMonth(){const t=parseD(today());return{start:iso(new Date(t.getFullYear(),t.getMonth(),1)),due:firstFriday(t.getFullYear(),t.getMonth())};}
+function auditable(){return items().filter(i=>i.status!=="retired"&&i.status!=="lost");}
+function auditProgress(){const m=auditMonth();const all=auditable();const done=all.filter(i=>i.audited_at&&String(i.audited_at).slice(0,10)>=m.start);
+  return{total:all.length,done:done.length,pct:all.length?Math.round(done.length/all.length*100):100,due:m.due,start:m.start,isDue:today()>=m.due};}
+function auditItem(i,result,count,where){if(!i)return;const at=St.nowISO();
+  if(result==="missing"){St.patch("items",i.id,{status:"lost",in_case_id:null,audited_at:at,audited_by:me()});St.log("missing",{item_id:i.id,note:"Not found in the audit"});return;}
+  const p={audited_at:at,audited_by:me()};if(where!==undefined)p.in_case_id=where;St.patch("items",i.id,p);countBag(i,count,null);
+  St.log("audited",{item_id:i.id,case_id:where||i.in_case_id||null});settlePending(i.id,"Seen in the audit");}
+function caseAuditList(c){if(!c)return[];return items().filter(i=>i.id!==c.id&&i.status!=="retired"&&(i.in_case_id===c.id||(i.home_case_id===c.id&&!i.in_case_id))).sort(byTag);}
+function shelfKey(i){return [i.room,i.shelf].filter(Boolean).join(" · ")||"No shelf set";}
+function shelves(){const m=new Map();items().filter(i=>i.status!=="retired"&&!i.in_case_id&&!(i.home_case_id&&item(i.home_case_id))).forEach(i=>{const k=shelfKey(i);m.set(k,(m.get(k)||0)+1);});
+  return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true}));}
+function shelfAuditList(key){return items().filter(i=>i.status!=="retired"&&!i.in_case_id&&!(i.home_case_id&&item(i.home_case_id))&&shelfKey(i)===key).sort(byTag);}
 function undoCheckIn(job,l){const i=item(l.item_id);
   if(l.maint_id)St.remove("maintenance",l.maint_id);
   St.patch("job_lines",l.id,{state:l.wrap_at?(l.packed_case_id?"packed":"loose"):"out",back_by:null,back_at:null,maint_id:null});
@@ -250,5 +330,7 @@ function serviceDue(){const r=[];items().forEach(i=>{if(!num(i.service_days)||i.
 window.GC={fin,owners,norm,matches,jobGearIds,copyJobGear,CATS,PREFIX,STATUS,JOB_STATUS,LEAVE_REASONS,SERVICE_TYPES,num,repl,buy,mcost,toDisp,dispCur,rate,needsRate,sum,iso,today,parseD,diffDays,addDays,byTag,items,item,person,personName,
   linesOf,lineFor,caseContents,packedIn,activeJobs,jobHolding,cleanCode,findCode,searchItems,nextTag,nextKitTag,whereIs,clashesFor,issueFor,overlaps,
   addLine,addKit,removeKit,removeLine,pullScan,pullSummary,confirmOut,caseUsable,addCaseAtWrap,caseCheckLines,confirmCase,wrapScan,wrapMark,wrapSummary,finishWrap,studioScan,checkInLine,undoCheckIn,studioSummary,closeJob,
-  finishMaint,serviceDue};
+  finishMaint,serviceDue,
+  v5,qtyOf,planFor,travelCase,rightCase,casePackedLines,caseExpectedLines,dropOffCase,pendingLines,checkJobs,verifyLine,settlePending,putAwayList,putAway,
+  countBag,bagSiblings,combineIntoBag,firstFriday,auditMonth,auditProgress,auditItem,caseAuditList,shelfKey,shelves,shelfAuditList};
 })();

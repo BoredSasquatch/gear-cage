@@ -314,3 +314,20 @@ update public.items
 set purchase_cost = null, replacement_cost = null, owner = null,
     notes = trim(regexp_replace(coalesce(notes,''), '(?i)owner:\s*[^.]*\.?\s*', '', 'g'))
 where purchase_cost is not null or replacement_cost is not null or owner is not null or coalesce(notes,'') ~* 'owner:';
+
+-- ---------- faster check-in (same as migration-005-faster-checkin.sql) ----------
+-- Morning check: items that came back in a case nobody checked at wrap
+alter table public.job_lines add column if not exists verify text;          -- pending, ok, missing or damaged
+alter table public.job_lines add column if not exists verify_by uuid;
+alter table public.job_lines add column if not exists verify_at timestamptz;
+create index if not exists job_lines_verify_idx on public.job_lines(verify) where verify = 'pending';
+
+-- Kit packing plan: which case each rigged part travels back in
+alter table public.kits add column if not exists pack_plan jsonb not null default '{}'::jsonb;
+
+-- Monthly audit: when each item was last seen in its place
+alter table public.items add column if not exists audited_at timestamptz;
+alter table public.items add column if not exists audited_by uuid;
+
+-- Counted bags: how many identical parts are in a labelled bag or box (blank = a single item)
+alter table public.items add column if not exists qty int;
