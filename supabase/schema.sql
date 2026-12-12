@@ -384,3 +384,6 @@ create index if not exists maintenance_item_idx on public.maintenance(item_id);
 create index if not exists maintenance_job_idx on public.maintenance(job_id);
 create index if not exists events_job_idx on public.events(job_id);
 create index if not exists events_case_idx on public.events(case_id);
+
+-- ---------- kit assembly videos (same as migration-007-kit-videos.sql) ----------
+alter table public.kits add column if not exists video_url text;

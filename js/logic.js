@@ -236,6 +236,31 @@ function checkInLine(job,l,state,note,opts){opts=opts||{};
 
 /* ---------- database update 5: drop-off, morning check, packing plans, audit, counted bags ----------
    Before update 5 the new fields can't be saved, so the app keeps item-by-item check-in for cases nobody packed at wrap. */
+/* ---------- kit assembly videos ---------- */
+/* One link per kit (kits.video_url), from Microsoft Stream or Google Drive. Only those two are accepted, checked both when a
+   link is saved and every time it's shown. Returns {ok,source,url,embed} or {ok:false,msg}.
+   embed is the player address when the video can play inside the app; Stream only gives one through its embed code. */
+function videoInfo(raw){let s=String(raw||"").trim();if(!s)return{ok:false,msg:""};
+  const fr=s.match(/<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/i);if(fr)s=fr[1];
+  s=s.replace(/&amp;/g,"&").trim();
+  const m=s.match(/^https:\/\/([a-z0-9.-]+)(\/[^\s"'<>\\]*)?$/i);
+  if(!m)return{ok:false,msg:"That doesn't look like a video link. It should start with https://"};
+  const host=m[1].toLowerCase(),path=m[2]||"/";
+  if(host==="drive.google.com"||host==="docs.google.com"){
+    if(/\/folders\//.test(path))return{ok:false,msg:"That link opens a Google Drive folder. Open the video itself and copy its link."};
+    const id=(path.match(/\/file\/d\/([\w-]{10,})/)||path.match(/^\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]{10,})/)||[])[1];
+    if(!id)return{ok:false,msg:"That Google link isn't a video file. In Google Drive, right-click the video, then Share, then Copy link."};
+    const rk=(path.match(/[?&]resourcekey=([\w-]+)/)||[])[1];const q=rk?"?resourcekey="+rk:"";
+    return{ok:true,source:"Google Drive",url:"https://drive.google.com/file/d/"+id+"/view"+q,embed:"https://drive.google.com/file/d/"+id+"/preview"+q};}
+  if(/^[a-z0-9-]+\.sharepoint\.com$/.test(host)){const url="https://"+host+path;
+    if(/\/_layouts\/15\/embed\.aspx\?/i.test(path))return{ok:true,source:"Microsoft Stream",url,embed:url};
+    if(/^\/:v:\//i.test(path)||/\/_layouts\/15\/stream\.aspx\?/i.test(path)||/\.(mp4|mov|m4v|webm)(\?|$)/i.test(path))return{ok:true,source:"Microsoft Stream",url,embed:""};
+    return{ok:false,msg:"That SharePoint link isn't a video. Open the video in Stream, then choose Share, then Copy link."};}
+  if(/(^|\.)microsoftstream\.com$/.test(host))return{ok:false,msg:"That's an old Stream (Classic) link, which Microsoft has retired. Use the video's link from OneDrive or SharePoint."};
+  return{ok:false,msg:"Use a video from Microsoft Stream or Google Drive."};}
+const kitVideo=k=>{const v=k&&videoInfo(k.video_url);return v&&v.ok?v:null;};
+/* Database update 7 adds kits.video_url. Until it has been run, the field is missing from every kit the server sends. */
+const videosOn=()=>S.mode==="demo"||[...S.kits.values()].some(k=>"video_url" in k);
 const v5=()=>S.mode==="demo"||!!S.hasV5;
 const qtyOf=i=>i&&num(i.qty)>1?num(i.qty):1;
 
@@ -331,6 +356,6 @@ window.GC={fin,owners,norm,matches,jobGearIds,copyJobGear,CATS,PREFIX,STATUS,JOB
   linesOf,lineFor,caseContents,packedIn,activeJobs,jobHolding,cleanCode,findCode,searchItems,nextTag,nextKitTag,whereIs,clashesFor,issueFor,overlaps,
   addLine,addKit,removeKit,removeLine,pullScan,pullSummary,confirmOut,caseUsable,addCaseAtWrap,caseCheckLines,confirmCase,wrapScan,wrapMark,wrapSummary,finishWrap,studioScan,checkInLine,undoCheckIn,studioSummary,closeJob,
   finishMaint,serviceDue,
-  v5,qtyOf,planFor,travelCase,rightCase,casePackedLines,caseExpectedLines,dropOffCase,pendingLines,checkJobs,verifyLine,settlePending,putAwayList,putAway,
+  v5,videoInfo,kitVideo,videosOn,qtyOf,planFor,travelCase,rightCase,casePackedLines,caseExpectedLines,dropOffCase,pendingLines,checkJobs,verifyLine,settlePending,putAwayList,putAway,
   countBag,bagSiblings,combineIntoBag,firstFriday,auditMonth,auditProgress,auditItem,caseAuditList,shelfKey,shelves,shelfAuditList};
 })();

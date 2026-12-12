@@ -46,6 +46,7 @@ const isAdmin=()=>realAdmin()&&!UI.viewAsCrew;
 const showFin=()=>isAdmin();
 const CHECK='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
 const IC={
+  play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
   jobs:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 9l2-5 16 0-2 5M8 4l-2 5M13 4l-2 5M18 4l-2 5"/></svg>',
   scan:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7 12h10"/></svg>',
@@ -124,6 +125,7 @@ function bannersHTML(){let h="";
   if(showFin()&&G.needsRate())h+=`<div class="banner"><div class="grow"><b>Some prices are in ${G.dispCur()==="LKR"?"US dollars":"rupees"}.</b> Set an exchange rate so totals include them.</div><a class="btn small" href="#settings">Set rate</a></div>`;
   if(isAdmin()&&S.mode==="live"&&S.loaded&&!S.hasFinance&&navigator.onLine)h+=`<div class="banner bad"><div class="grow"><b>Costs are still visible to crew.</b> Run database update 4 in Supabase to make costs and ownership admin-only.</div></div>`;
   if(isAdmin()&&S.mode==="live"&&S.loaded&&!S.hasV5&&navigator.onLine)h+=`<div class="banner"><div class="grow"><b>New check-in tools are waiting.</b> Run database update 5 in Supabase to turn on drop-off by case, the morning check, kit packing plans, audits and counted bags.</div></div>`;
+  if(isAdmin()&&S.mode==="live"&&S.loaded&&S.kits.size&&!G.videosOn()&&navigator.onLine)h+=`<div class="banner"><div class="grow"><b>Kit videos are waiting.</b> Run database update 7 in Supabase to link assembly videos to kits.</div></div>`;
   if(S.failed.length)h+=`<div class="banner bad"><div class="grow">${S.failed.length} change${S.failed.length>1?"s":""} couldn't be saved to the server.</div><a class="btn small" href="#settings">See details</a></div>`;
   if(G.items().some(i=>i.example)&&S.mode!=="demo")h+=`<div class="banner"><div class="grow">Example data is loaded. Remove it once your own gear is in.</div><a class="btn small" href="#settings">Remove examples</a></div>`;
   return h;}
@@ -224,7 +226,10 @@ function vJob(){
     <button class="btn small" data-write data-act="pull-again" data-id="${j.id}" title="Start a new job with this gear">Pull again</button>
     <button class="btn small" data-write data-act="job-to-kit" data-id="${j.id}" title="Save this gear as a reusable kit">Save as kit</button>
     ${["out","wrapped","closed"].includes(j.status)&&window.GCChecklist?`<button class="btn small" data-act="checklist" data-id="${j.id}" title="A black-and-white paper checklist to take on the shoot and file">Checklist PDF</button>`:""}</div>
-  <div class="stepper">${steps.map((s,i)=>`<span class="${i<idx?"done":i===idx?"on":""}">${s[1]}</span>`).join("")}</div>${body}`;}
+  <div class="stepper">${steps.map((s,i)=>`<span class="${i<idx?"done":i===idx?"on":""}">${s[1]}</span>`).join("")}</div>${mode==="done"?"":jobVideosHTML(j)}${body}`;}
+/* on a job, the assembly videos of its kits, so crew can check a build without leaving the pull or wrap */
+function jobVideosHTML(j){const ks=(j.kit_ids||[]).map(id=>S.kits.get(id)).filter(k=>G.kitVideo(k));
+  return ks.length?`<div class="job-videos">${ks.map(k=>`<button type="button" class="btn small" data-act="kit-video" data-id="${k.id}">${IC.play} How to assemble ${esc(k.name)}</button>`).join("")}</div>`:"";}
 function scanBarHTML(id,ph){const q=val(id);let sg="";
   if(q&&!G.findCode(q)){const r=[...[...S.kits.values()].filter(k=>G.matches([k.name,k.tag],q)).slice(0,3).map(k=>`<button type="button" data-act="pick-code" data-code="${esc(k.tag)}" data-for="${id}">${chip("Kit","acc")}<b>${esc(k.name)}</b></button>`),
     ...G.searchItems(q,8).map(i=>`<button type="button" data-act="pick-code" data-code="${esc(i.tag)}" data-for="${id}">${tagHTML(i)}<span>${esc(i.name)}</span></button>`)];
@@ -419,10 +424,11 @@ function vKits(){const kits=[...S.kits.values()].sort((a,b)=>a.name.localeCompar
     const inCases=G.sum(its.filter(i=>i.is_case),c=>G.caseContents(c.id).length);
     return `<div class="panel pad stack" style="gap:8px"><div style="display:flex;gap:8px;justify-content:space-between;align-items:center"><h2>${esc(k.name)}</h2><span class="tag">${esc(k.tag||"")}</span></div>
       ${kitStrip(k)}
+      ${kitVideoBtn(k)}
       ${k.description?`<div class="small muted">${esc(k.description)}</div>`:""}
       <div style="display:flex;gap:6px;flex-wrap:wrap">${bad.length?chip(bad.length+" unavailable","warn"):chip("Ready","ok")}${chip(its.length+" items"+(inCases?` + ${inCases} in cases`:""))}</div>
       ${showFin()?`<div class="small">Replacement value <b class="num">${money(G.sum(its,G.repl)+G.sum(its.filter(i=>i.is_case),c=>G.sum(G.caseContents(c.id),G.repl)))}</b></div>`:""}
-      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-act="kit-gallery" data-id="${k.id}" data-idx="0">Photos (${(k.photos||[]).length}/${St.KIT_PHOTO_MAX})</button><button class="btn small" data-write data-act="edit-kit" data-id="${k.id}">Edit</button><button class="btn small primary" data-write data-act="kit-job" data-id="${k.id}">Start a job</button></div></div>`;}).join("")}</div>`
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-act="kit-gallery" data-id="${k.id}" data-idx="0">Photos (${(k.photos||[]).length}/${St.KIT_PHOTO_MAX})</button>${G.videosOn()&&!G.kitVideo(k)?`<button class="btn small" data-write data-act="kit-video-edit" data-id="${k.id}">Add video</button>`:""}<button class="btn small" data-write data-act="edit-kit" data-id="${k.id}">Edit</button><button class="btn small primary" data-write data-act="kit-job" data-id="${k.id}">Start a job</button></div></div>`;}).join("")}</div>`
   :`<div class="panel empty">Kits are gear that travels together, like an A-camera build. Add cases to a kit and everything that lives in them comes along.</div>`}`;}
 
 /* ---------- maintenance ---------- */
@@ -690,6 +696,30 @@ function maintForm(id,itemId,type){const r=id?S.maintenance.get(id):{item_id:ite
       <label class="f">Currency<select class="input" name="cost_currency"><option value="LKR" ${(r.cost_currency||"LKR")==="LKR"?"selected":""}>Rupees (LKR)</option><option value="USD" ${r.cost_currency==="USD"?"selected":""}>US dollars (USD)</option></select></label><label class="f">Done by<input class="input" name="vendor" value="${esc(r.vendor)}"></label></div>
     ${!id?`<label class="chk"><input type="checkbox" name="oos"><span>Take this item out of service until the record is done</span></label>`:""}</div>
     <div class="mf">${id&&isAdmin()?`<button type="button" class="btn danger" data-act="del-maint" data-id="${id}" data-confirm="Delete this record?">Delete</button><span style="flex:1"></span>`:""}<button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save</button></div></form>`);}
+/* Kit assembly video: a lesson for anyone new to the kit, with its photos and contents underneath.
+   The button to open the video in Stream or Drive is always shown, because Safari and iPhones often block embedded players. */
+function kitVideoBtn(k){const v=G.kitVideo(k);return v?`<button type="button" class="kit-video-btn" data-act="kit-video" data-id="${k.id}">${IC.play}<span><b>How to assemble</b><span class="small muted">Video on ${v.source}</span></span></button>`:"";}
+function kitVideoView(id){const k=S.kits.get(id),v=G.kitVideo(k);if(!v)return;const on=navigator.onLine;const its=(k.item_ids||[]).map(G.item).filter(Boolean);
+  openModal(`${mh(esc(k.name))}<div class="mb">
+    ${!on?`<div class="photo-empty">${IC.play}<span>The video needs a connection.</span><span class="small">The photos and contents below still work offline.</span></div>`
+      :v.embed?`<div class="kit-player"><iframe src="${esc(v.embed)}" title="How to assemble ${esc(k.name)}" allow="autoplay; fullscreen; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`:""}
+    ${on?`<a class="btn ${v.embed?"":"primary"}" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${v.embed?"Open in":"Watch in"} ${v.source}</a>
+      <div class="small muted">${v.embed?"If the player is blank or asks you to sign in, use the button above. ":""}${v.source==="Microsoft Stream"?"Sign in with your Kehelmala Microsoft 365 account if asked.":""}</div>`:""}
+    ${k.description?`<div>${esc(k.description)}</div>`:""}
+    ${(k.photos||[]).length?`<div style="display:grid;gap:6px"><span class="eyebrow">Photos</span>${kitStrip(k)}</div>`:""}
+    ${its.length?`<div style="display:grid;gap:6px"><span class="eyebrow">What's in the kit</span><div class="panel">${its.map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${thumbHTML(i)}${tagHTML(i)}<div class="grow">${esc(i.name)}</div></div>`).join("")}</div></div>`:""}</div>
+    <div class="mf"><button class="btn" data-write data-act="kit-video-edit" data-id="${k.id}">Change video</button><button class="btn" data-act="close-modal">Done</button></div>`);}
+function kitVideoMsg(raw){const v=G.videoInfo(raw);if(!v.ok)return v.msg?`<span style="color:var(--bad)">${esc(v.msg)}</span>`:"";
+  return v.embed?`${v.source} video. It will play inside Gear Cage.`:"Microsoft Stream video. It will open in Stream. To play it inside Gear Cage, paste the embed code instead.";}
+function kitVideoForm(id){const k=S.kits.get(id);if(!k)return;
+  openModal(`${mh("Assembly video")}<form data-form="kit-video" data-id="${id}" autocomplete="off"><div class="mb">
+    <div>A short video that shows someone new how to put <b>${esc(k.name)}</b> together.</div>
+    <label class="f">Video link or embed code<textarea class="input" id="vid-q" name="video" rows="3" autofocus placeholder="Paste from Microsoft Stream or Google Drive">${esc(k.video_url||"")}</textarea></label>
+    <div class="small" id="vid-msg" aria-live="polite">${kitVideoMsg(k.video_url)}</div>
+    <div class="small muted" style="display:grid;gap:8px">
+      <div><b>Microsoft Stream:</b> open the video, choose Share, then Embed code, and copy it. A normal Copy link works too, but the video then opens in Stream. Share it with people in Kehelmala.</div>
+      <div><b>Google Drive:</b> right-click the video, then Share, then Copy link. Set access to Anyone with the link, so crew don't need a Google account.</div></div></div>
+    <div class="mf">${k.video_url?`<button type="button" class="btn danger" data-act="kit-video-rm" data-id="${id}" data-confirm="Remove this video?">Remove</button><span style="flex:1"></span>`:""}<button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save video</button></div></form>`);}
 /* Kit reference photos: a strip on the kit card, and a gallery to page through, add (up to 5) and remove. */
 function kitStrip(k){const ps=k.photos||[];
   if(!ps.length)return `<button type="button" class="kit-strip-empty" data-act="kit-gallery" data-id="${k.id}" data-idx="0">${IC.cam}<span>No photos yet. Add up to ${St.KIT_PHOTO_MAX} so crew can see the assembled kit.</span></button>`;
@@ -935,6 +965,9 @@ document.addEventListener("click",e=>{
         <div class="small muted">${esc(G.whereIs(i).text)}</div></div><div class="mf"><button class="btn" data-act="item" data-id="${i.id}">Open item</button><button class="btn primary" data-act="close-modal">Close</button></div>`);return;}
     case"photo-add":{const inp=document.createElement("input");inp.type="file";inp.accept="image/*";inp.style.display="none";document.body.appendChild(inp);
       inp.addEventListener("change",()=>{const f=inp.files&&inp.files[0];inp.remove();if(f)addPhoto(id,f);});inp.click();return;}
+    case"kit-video":{e.stopPropagation();kitVideoView(id);return;}
+    case"kit-video-edit":kitVideoForm(id);return;
+    case"kit-video-rm":St.patch("kits",id,{video_url:null});closeModal();toast("Video removed. The video itself is still in Stream or Drive.");break;
     case"kit-gallery":{e.stopPropagation();kitGallery(id,+t.dataset.idx||0);return;}
     case"gal-go":if(M.gal)kitGallery(M.gal.id,+t.dataset.idx||0);return;
     case"kit-photo-add":pickImage(f=>addKitPhoto(id,f));return;
@@ -970,6 +1003,7 @@ document.addEventListener("touchend",e=>{if(swipeX===null||!M.gal)return;const d
   if(n>1&&Math.abs(dx)>40)kitGallery(M.gal.id,(M.gal.idx+(dx<0?1:-1)+n)%n);},{passive:true});
 document.addEventListener("input",e=>{const t=e.target;
   if(t.id==="pick-q"){M.picker.q=t.value;rerenderPicker();return;}
+  if(t.id==="vid-q"){$("#vid-msg").innerHTML=kitVideoMsg(t.value);return;}
   if(t.id==="mpick-q"&&M.mpick){M.mpick.q=t.value;rerenderMpick();return;}
   if(t.id==="wpick-q"&&M.wpick){M.wpick.q=t.value;rerenderWpick();return;}
   if(t.id==="label-skip"){UI.labelSkip=Math.max(0,parseInt(t.value,10)||0);fillPreviewSoon();return;}
@@ -1016,6 +1050,8 @@ document.addEventListener("submit",e=>{const f=e.target;const k=f.dataset.form;i
     before.forEach(id=>{if(after.has(id))return;const x=G.item(id);if(!x)return;const pa={home_case_id:null};if(inStudio(x)&&x.in_case_id===caseId)pa.in_case_id=null;St.patch("items",id,pa);St.log("edited",{item_id:id,note:"removed from home case"});removed++;});
     closeModal();toast(added||removed?`Saved: ${added} added, ${removed} removed`:"No changes","ok");}
   if(k==="item")submitItem(f);
+  if(k==="kit-video"){const v=G.videoInfo(g("video"));if(!v.ok){$("#vid-msg").innerHTML=kitVideoMsg(g("video"))||"Paste a video link first.";return;}
+    St.patch("kits",f.dataset.id,{video_url:v.url});closeModal();toast("Video saved","ok");}
   if(k==="kit"){if(!g("name")){$("#f-err").textContent="Name the kit.";return;}const d={name:g("name"),tag:g("tag").toUpperCase()||null,description:g("description"),item_ids:M.picker.ids.slice()};
     if(G.v5()){const pp={};Object.entries(M.plan||{}).forEach(([iid,v])=>{if(v&&d.item_ids.includes(iid))pp[iid]=v;});d.pack_plan=pp;}
     if(d.tag&&[...S.kits.values()].some(x=>x.id!==M.id&&x.tag===d.tag)){$("#f-err").textContent=`Tag ${d.tag} is already used.`;return;}
