@@ -697,27 +697,27 @@ function maintForm(id,itemId,type){const r=id?S.maintenance.get(id):{item_id:ite
     ${!id?`<label class="chk"><input type="checkbox" name="oos"><span>Take this item out of service until the record is done</span></label>`:""}</div>
     <div class="mf">${id&&isAdmin()?`<button type="button" class="btn danger" data-act="del-maint" data-id="${id}" data-confirm="Delete this record?">Delete</button><span style="flex:1"></span>`:""}<button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save</button></div></form>`);}
 /* Kit assembly video: a lesson for anyone new to the kit, with its photos and contents underneath.
-   The button to open the video in Stream or Drive is always shown, because Safari and iPhones often block embedded players. */
+   The button to open the video in Microsoft 365 or Drive is always shown, because Safari and iPhones often block embedded players. */
 function kitVideoBtn(k){const v=G.kitVideo(k);return v?`<button type="button" class="kit-video-btn" data-act="kit-video" data-id="${k.id}">${IC.play}<span><b>How to assemble</b><span class="small muted">Video on ${v.source}</span></span></button>`:"";}
 function kitVideoView(id){const k=S.kits.get(id),v=G.kitVideo(k);if(!v)return;const on=navigator.onLine;const its=(k.item_ids||[]).map(G.item).filter(Boolean);
   openModal(`${mh(esc(k.name))}<div class="mb">
     ${!on?`<div class="photo-empty">${IC.play}<span>The video needs a connection.</span><span class="small">The photos and contents below still work offline.</span></div>`
       :v.embed?`<div class="kit-player"><iframe src="${esc(v.embed)}" title="How to assemble ${esc(k.name)}" allow="autoplay; fullscreen; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`:""}
     ${on?`<a class="btn ${v.embed?"":"primary"}" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${v.embed?"Open in":"Watch in"} ${v.source}</a>
-      <div class="small muted">${v.embed?"If the player is blank or asks you to sign in, use the button above. ":""}${v.source==="Microsoft Stream"?"Sign in with your Kehelmala Microsoft 365 account if asked.":""}</div>`:""}
+      <div class="small muted">${v.embed?"If the player is blank or asks you to sign in, use the button above. ":""}${v.source==="Microsoft 365"?"Sign in with your Kehelmala Microsoft 365 account if asked.":""}</div>`:""}
     ${k.description?`<div>${esc(k.description)}</div>`:""}
     ${(k.photos||[]).length?`<div style="display:grid;gap:6px"><span class="eyebrow">Photos</span>${kitStrip(k)}</div>`:""}
     ${its.length?`<div style="display:grid;gap:6px"><span class="eyebrow">What's in the kit</span><div class="panel">${its.map(i=>`<div class="row click" data-act="item" data-id="${i.id}">${thumbHTML(i)}${tagHTML(i)}<div class="grow">${esc(i.name)}</div></div>`).join("")}</div></div>`:""}</div>
     <div class="mf"><button class="btn" data-write data-act="kit-video-edit" data-id="${k.id}">Change video</button><button class="btn" data-act="close-modal">Done</button></div>`);}
 function kitVideoMsg(raw){const v=G.videoInfo(raw);if(!v.ok)return v.msg?`<span style="color:var(--bad)">${esc(v.msg)}</span>`:"";
-  return v.embed?`${v.source} video. It will play inside Gear Cage.`:"Microsoft Stream video. It will open in Stream. To play it inside Gear Cage, paste the embed code instead.";}
+  return v.embed?`${v.source} video. It will play inside Gear Cage.`:"Microsoft 365 video. It will open in a new tab. To play it inside Gear Cage, paste the embed code instead.";}
 function kitVideoForm(id){const k=S.kits.get(id);if(!k)return;
   openModal(`${mh("Assembly video")}<form data-form="kit-video" data-id="${id}" autocomplete="off"><div class="mb">
     <div>A short video that shows someone new how to put <b>${esc(k.name)}</b> together.</div>
-    <label class="f">Video link or embed code<textarea class="input" id="vid-q" name="video" rows="3" autofocus placeholder="Paste from Microsoft Stream or Google Drive">${esc(k.video_url||"")}</textarea></label>
+    <label class="f">Video link or embed code<textarea class="input" id="vid-q" name="video" rows="3" autofocus placeholder="Paste from OneDrive, SharePoint or Google Drive">${esc(k.video_url||"")}</textarea></label>
     <div class="small" id="vid-msg" aria-live="polite">${kitVideoMsg(k.video_url)}</div>
     <div class="small muted" style="display:grid;gap:8px">
-      <div><b>Microsoft Stream:</b> open the video, choose Share, then Embed code, and copy it. A normal Copy link works too, but the video then opens in Stream. Share it with people in Kehelmala.</div>
+      <div><b>Microsoft 365:</b> find the video in OneDrive or SharePoint (Clipchamp saves exports there). Select it, then Share, then Copy link, and allow people in Kehelmala to view. The video opens in a new tab. If the open video offers Embed or Embed code in its menu, paste that instead to play it inside Gear Cage.</div>
       <div><b>Google Drive:</b> right-click the video, then Share, then Copy link. Set access to Anyone with the link, so crew don't need a Google account.</div></div></div>
     <div class="mf">${k.video_url?`<button type="button" class="btn danger" data-act="kit-video-rm" data-id="${id}" data-confirm="Remove this video?">Remove</button><span style="flex:1"></span>`:""}<button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary">Save video</button></div></form>`);}
 /* Kit reference photos: a strip on the kit card, and a gallery to page through, add (up to 5) and remove. */
@@ -967,7 +967,7 @@ document.addEventListener("click",e=>{
       inp.addEventListener("change",()=>{const f=inp.files&&inp.files[0];inp.remove();if(f)addPhoto(id,f);});inp.click();return;}
     case"kit-video":{e.stopPropagation();kitVideoView(id);return;}
     case"kit-video-edit":kitVideoForm(id);return;
-    case"kit-video-rm":St.patch("kits",id,{video_url:null});closeModal();toast("Video removed. The video itself is still in Stream or Drive.");break;
+    case"kit-video-rm":St.patch("kits",id,{video_url:null});closeModal();toast("Video removed. The video file itself is not deleted.");break;
     case"kit-gallery":{e.stopPropagation();kitGallery(id,+t.dataset.idx||0);return;}
     case"gal-go":if(M.gal)kitGallery(M.gal.id,+t.dataset.idx||0);return;
     case"kit-photo-add":pickImage(f=>addKitPhoto(id,f));return;
